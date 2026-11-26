@@ -11,6 +11,8 @@
 #include <vector>
 namespace lazuli {
 class DataContext;
+class UiDocument;
+void load_builtin_ui(UiDocument &document);
 struct TooltipDefinition {
   std::string icon;
   std::string label;
@@ -25,6 +27,7 @@ struct ViewDefinition {
 
 class UiDocument {
 public:
+  UiDocument();
   bool load(const std::filesystem::path &path);
   bool load_directory(const std::filesystem::path &directory);
   bool load_from_string(std::string_view xml,
@@ -71,8 +74,8 @@ private:
                            std::size_t depth) const;
   ElementPtr instantiate_template(const std::string &name,
                                   const pugi::xml_node &use_node,
-                                  DataContext &context,
-                                  std::size_t depth) const;
+                                  DataContext &context, std::size_t depth,
+                                  const StringMap &defaults = {}) const;
   void apply_styles(Element &element, const pugi::xml_node &node,
                     const std::string &inline_style,
                     const std::map<std::string, std::string> &style_attributes) const;

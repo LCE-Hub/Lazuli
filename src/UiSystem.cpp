@@ -89,7 +89,8 @@ std::string tooltip_set_for(ControllerType type) {
 }
 
 UiSound default_sound_for(const std::string &handler) {
-  if (handler.rfind("open:", 0) == 0 || handler.rfind("overlay.toasts.", 0) == 0) {
+  if (handler.rfind("open:", 0) == 0 || handler.rfind("overlay.toasts.", 0) == 0 ||
+      handler == "lazuli.modal.block") {
     return UiSound::None;
   }
   if (handler == "quit" ||
@@ -264,6 +265,7 @@ void UiSystem::register_handlers() {
       log::warn(std::string{"ui: failed to open url "} + url);
     }
   });
+  handlers_.bind("lazuli.modal.block", [](std::string_view) {});
 }
 
 void UiSystem::navigate(const std::string &view_id) {

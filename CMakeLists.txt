@@ -86,6 +86,7 @@ if(LAZULI_NANOSVG_INCLUDE_DIR STREQUAL "")
     endif()
 endif()
 set(LAZULI_SOURCES
+    src/BuiltinUi.cpp
     src/Base64.cpp
     src/Binding.cpp
     src/Element.cpp

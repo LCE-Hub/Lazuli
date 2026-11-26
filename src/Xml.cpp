@@ -1,6 +1,8 @@
 #include "lazuli/Xml.hpp"
 #include "lazuli/Log.hpp"
 #include "lazuli/Binding.hpp"
+#include <algorithm>
+#include <cstdlib>
 #include <sstream>
 namespace lazuli {
 namespace {
@@ -27,6 +29,20 @@ std::string trimmed(std::string_view text) {
   return std::string(text);
 }
 
+std::string modal_button_width(std::string_view width) {
+  std::string text = trimmed(width);
+  if (text.ends_with("px")) {
+    text = trimmed(std::string_view(text).substr(0, text.size() - 2));
+  }
+  char *end = nullptr;
+  const float value = std::strtof(text.c_str(), &end);
+  if (end == text.c_str() || *end != '\0') {
+    return "420px";
+  }
+  return std::to_string(static_cast<int>(std::max(0.0F, value - 60.0F))) +
+         "px";
+}
+
 bool is_path_expression(std::string_view value, std::string &path) {
   const std::string text = trimmed(value);
   if (text.size() < 4 || !text.starts_with("{{") || !text.ends_with("}}")) {
@@ -34,6 +50,20 @@ bool is_path_expression(std::string_view value, std::string &path) {
   }
   path = trimmed(text.substr(2, text.size() - 4));
   return true;
+}
+
+Element *find_by_class(Element *element, std::string_view name) {
+  for (const std::string &value : element->classes()) {
+    if (value == name) {
+      return element;
+    }
+  }
+  for (ElementPtr &child : element->children()) {
+    if (Element *found = find_by_class(child.get(), name)) {
+      return found;
+    }
+  }
+  return nullptr;
 }
 
 bool is_style_attribute(const std::string &name) {
@@ -49,6 +79,7 @@ bool is_style_attribute(const std::string &name) {
 }
 } // namespace
 
+UiDocument::UiDocument() { load_builtin_ui(*this); }
 bool UiDocument::load(const std::filesystem::path &path) {
   std::set<std::string> visited;
   return process_file(path, visited, 0);
@@ -267,6 +298,51 @@ ElementPtr ViewBuilder::build_element(const pugi::xml_node &node,
     const std::string template_name = node.attribute("template").as_string();
     return instantiate_template(template_name, node, context, depth + 1);
   }
+  if (tag == "modal") {
+    StringMap defaults;
+    defaults["open"] = "true";
+    defaults["id"] = "";
+    defaults["width"] =
+        context.resolve(node.attribute("width").as_string("480px"));
+    defaults["button-width"] = modal_button_width(defaults["width"]);
+    defaults["padding"] = "16px";
+    defaults["gap"] = "8";
+    defaults["title"] = "";
+    defaults["message"] = "";
+    defaults["detail"] = "";
+    defaults["detail2"] = "";
+    defaults["confirm"] = context.resolve(node.attribute("confirm").as_string(""));
+    defaults["cancel"] = context.resolve(node.attribute("cancel").as_string(""));
+    defaults["confirm-if"] = defaults["confirm"].empty() ? "false" : "true";
+    defaults["cancel-if"] = defaults["cancel"].empty() ? "false" : "true";
+    defaults["confirm-label"] = context.resolve("{{t:common.ok}}");
+    defaults["cancel-label"] = context.resolve("{{t:common.cancel}}");
+    defaults["confirm-id"] = "";
+    defaults["cancel-id"] = "";
+    defaults["confirm-class"] = "";
+    const std::string order = context.resolve(
+        node.attribute("button-order").as_string("confirm-first"));
+    defaults["confirm-first"] = order == "cancel-first" ? "false" : "true";
+    defaults["cancel-first"] = order == "cancel-first" ? "true" : "false";
+    const std::string danger =
+        context.resolve(node.attribute("danger").as_string(""));
+    if (danger == "true") {
+      defaults["confirm-class"] = "lazuli-modal-button-danger";
+    }
+    ElementPtr modal =
+        instantiate_template("modal", node, context, depth + 1, defaults);
+    if (modal != nullptr) {
+      if (Element *content =
+              find_by_class(modal.get(), "lazuli-modal-content")) {
+        for (const pugi::xml_node child : node.children()) {
+          if (ElementPtr child_element = build_node(child, context, depth + 1)) {
+            content->add_child(std::move(child_element));
+          }
+        }
+      }
+    }
+    return modal;
+  }
   if (tag == "slot") {
     return nullptr;
   }
@@ -320,7 +396,8 @@ ElementPtr ViewBuilder::build_element(const pugi::xml_node &node,
 ElementPtr ViewBuilder::instantiate_template(const std::string &name,
                                              const pugi::xml_node &use_node,
                                              DataContext &context,
-                                             std::size_t depth) const {
+                                             std::size_t depth,
+                                             const StringMap &defaults) const {
   const auto found = document_.templates().find(name);
   if (found == document_.templates().end()) {
     log::error(std::string{"ui: unknown template "} + name);
@@ -328,6 +405,9 @@ ElementPtr ViewBuilder::instantiate_template(const std::string &name,
   }
 
   Json scope = Json::object();
+  for (const auto &[key, value] : defaults) {
+    scope[key] = value;
+  }
   for (const pugi::xml_attribute attribute : use_node.attributes()) {
     if (std::string(attribute.name()) == "template") {
       continue;
@@ -342,7 +422,7 @@ ElementPtr ViewBuilder::instantiate_template(const std::string &name,
     if (child.type() != pugi::node_element) {
       continue;
     }
-    ElementPtr element = build_element(child, context, depth + 1);
+    ElementPtr element = build_node(child, context, depth + 1);
     if (element != nullptr && result == nullptr) {
       result = std::move(element);
     }
