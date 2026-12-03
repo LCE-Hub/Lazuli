@@ -3,6 +3,7 @@
 #include "lazuli/Log.hpp"
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <utility>
 namespace lazuli {
@@ -50,6 +51,20 @@ Element *find_blocking_element(Element *element, const Vec2 &point) {
     }
   }
   return nullptr;
+}
+bool element_in_tree(const Element *root, const Element *target) {
+  if (root == nullptr || target == nullptr) {
+    return false;
+  }
+  if (root == target) {
+    return true;
+  }
+  for (const ElementPtr &child : root->children()) {
+    if (element_in_tree(child.get(), target)) {
+      return true;
+    }
+  }
+  return false;
 }
 ControllerType controller_type(SDL_GamepadType type) {
   switch (type) {
@@ -364,6 +379,10 @@ void UiSystem::play_sound_for(const std::string &handler) {
 void UiSystem::rebuild() {
   hover_chain_.clear();
   active_text_ = nullptr;
+  scroll_target_ = nullptr;
+  scroll_finger_ = 0;
+  scroll_dragged_ = false;
+  touch_active_ = false;
   ScrollStates scroll_states;
   if (tree_ != nullptr && built_view_ == current_view_) {
     capture_scroll(tree_.get(), "", scroll_states);
@@ -434,8 +453,16 @@ void UiSystem::rebuild() {
 
 void UiSystem::rebuild_overlay() {
   overlay_dirty_ = false;
+  hover_chain_.clear();
+  scroll_target_ = nullptr;
+  scroll_finger_ = 0;
+  scroll_dragged_ = false;
+  touch_active_ = false;
   ScrollStates scroll_states;
   if (overlay_tree_ != nullptr) {
+    if (element_in_tree(overlay_tree_.get(), active_text_)) {
+      active_text_ = nullptr;
+    }
     capture_scroll(overlay_tree_.get(), "", scroll_states);
   }
   overlay_tree_ = nullptr;
@@ -735,15 +762,106 @@ Element *UiSystem::find_hoverable(Element *element, const Vec2 &point) const {
   return nullptr;
 }
 
+void UiSystem::handle_press(const Vec2 &point) {
+  if (mouse_observer_) {
+    mouse_observer_(point.x, point.y);
+  }
+  if (press_observer_) {
+    press_observer_(point.x, point.y);
+  }
+  TextInputElement *typing = active_text_input();
+  if (typing != nullptr && typing->editing()) {
+    release_text_edit(true);
+  }
+  if (const std::string *tooltip_action =
+          renderer_.tooltip_action_at(point);
+      tooltip_action != nullptr && !tooltip_action->empty()) {
+    if (*tooltip_action == "@back") {
+      if (sounds_.back) {
+        sounds_.back();
+      }
+      handle_back();
+    } else {
+      play_sound_for(*tooltip_action);
+      dispatch(*tooltip_action);
+    }
+    return;
+  }
+  if (Element *target = find_clickable(overlay_tree_.get(), point)) {
+    const std::string handler = target->click_handler();
+    dispatch(handler);
+    return;
+  }
+  if (overlay_tree_ != nullptr &&
+      find_blocking_element(overlay_tree_.get(), point) != nullptr) {
+    return;
+  }
+  if (Element *target = find_clickable(tree_.get(), point)) {
+    if (auto *input = dynamic_cast<TextInputElement *>(target)) {
+      if (!input->editing()) {
+        begin_text_edit(target);
+      }
+      return;
+    }
+    if (auto *slider = dynamic_cast<SliderElement *>(target)) {
+      slider->click_at(point.x);
+      commit_slider(slider);
+      return;
+    }
+    const std::string handler = target->click_handler();
+    play_sound_for(handler);
+    dispatch(handler);
+  }
+}
+void UiSystem::update_hover(const Vec2 &point) {
+  focus_engaged_ = false;
+  std::vector<Element *> path;
+  if (Element *blocking = find_blocking_element(overlay_tree_.get(), point)) {
+    if (hover_path(blocking, point, path)) {
+      path.insert(path.begin(), overlay_tree_.get());
+    }
+  }
+  if (path.empty()) {
+    hover_path(tree_.get(), point, path);
+  }
+  if (path != hover_chain_) {
+    for (Element *e : hover_chain_) {
+      e->set_hovered(false);
+    }
+    Element *hover_target = nullptr;
+    for (auto iterator = path.rbegin(); iterator != path.rend();
+         ++iterator) {
+      if ((*iterator)->interactive()) {
+        hover_target = *iterator;
+        break;
+      }
+    }
+    if (hover_target != nullptr) {
+      hover_target->set_hovered(true);
+    }
+    hover_chain_ = std::move(path);
+  }
+}
 void UiSystem::handle_event(const SDL_Event &event) {
   switch (event.type) {
   case SDL_EVENT_FINGER_DOWN: {
+    if (touch_active_) {
+      break;
+    }
     SDL_Event converted = event;
     SDL_ConvertEventToRenderCoordinates(renderer_.handle(), &converted);
     const Vec2 point{converted.tfinger.x, converted.tfinger.y};
+    touch_active_ = true;
     scroll_finger_ = event.tfinger.fingerID;
     scroll_last_y_ = converted.tfinger.y;
+    scroll_start_x_ = converted.tfinger.x;
+    scroll_start_y_ = converted.tfinger.y;
+    scroll_dragged_ = false;
     scroll_target_ = nullptr;
+    if (mouse_observer_) {
+      mouse_observer_(point.x, point.y);
+    }
+    update_hover(point);
     if (overlay_tree_ != nullptr) {
       scroll_target_ = overlay_tree_->scroll_hit_test(point);
     }
@@ -753,81 +871,57 @@ void UiSystem::handle_event(const SDL_Event &event) {
     break;
   }
   case SDL_EVENT_FINGER_MOTION:
-    if (scroll_target_ != nullptr && event.tfinger.fingerID == scroll_finger_) {
+    if (touch_active_ && event.tfinger.fingerID == scroll_finger_) {
       SDL_Event converted = event;
       SDL_ConvertEventToRenderCoordinates(renderer_.handle(), &converted);
-      const float drag = scroll_last_y_ - converted.tfinger.y;
-      if (drag != 0.0F) {
-        scroll_target_->on_wheel(drag / 24.0F);
-        scroll_last_y_ = converted.tfinger.y;
+      const Vec2 point{converted.tfinger.x, converted.tfinger.y};
+      if (mouse_observer_) {
+        mouse_observer_(point.x, point.y);
+      }
+      update_hover(point);
+      const float dx = point.x - scroll_start_x_;
+      const float dy = point.y - scroll_start_y_;
+      if (!scroll_dragged_ && (dx * dx + dy * dy) > 64.0F) {
+        scroll_dragged_ = true;
+      }
+      if (scroll_dragged_ && scroll_target_ != nullptr) {
+        const float drag = scroll_last_y_ - point.y;
+        if (std::fabs(drag) >= 24.0F) {
+          scroll_target_->on_wheel(drag / 24.0F);
+          scroll_last_y_ = point.y;
+        }
       }
     }
     break;
   case SDL_EVENT_FINGER_UP:
   case SDL_EVENT_FINGER_CANCELED:
-    if (event.tfinger.fingerID == scroll_finger_) {
+    if (touch_active_ && event.tfinger.fingerID == scroll_finger_) {
+      if (!scroll_dragged_) {
+        SDL_Event converted = event;
+        SDL_ConvertEventToRenderCoordinates(renderer_.handle(), &converted);
+        const Vec2 point{converted.tfinger.x, converted.tfinger.y};
+        handle_press(point);
+      }
       scroll_target_ = nullptr;
       scroll_finger_ = 0;
+      scroll_dragged_ = false;
+      touch_active_ = false;
     }
     break;
   case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    if (touch_active_ || event.button.which == SDL_TOUCH_MOUSEID) {
+      break;
+    }
     if (event.button.button == SDL_BUTTON_LEFT) {
       SDL_Event converted = event;
       SDL_ConvertEventToRenderCoordinates(renderer_.handle(), &converted);
-      const Vec2 point{converted.button.x, converted.button.y};
-      if (mouse_observer_) {
-        mouse_observer_(point.x, point.y);
-      }
-      if (press_observer_) {
-        press_observer_(point.x, point.y);
-      }
-      TextInputElement *typing = active_text_input();
-      if (typing != nullptr && typing->editing()) {
-        release_text_edit(true);
-      }
-      if (const std::string *tooltip_action =
-              renderer_.tooltip_action_at(point);
-          tooltip_action != nullptr && !tooltip_action->empty()) {
-        if (*tooltip_action == "@back") {
-          if (sounds_.back) {
-            sounds_.back();
-          }
-          handle_back();
-        } else {
-          play_sound_for(*tooltip_action);
-          dispatch(*tooltip_action);
-        }
-        break;
-      }
-      if (Element *target = find_clickable(overlay_tree_.get(), point)) {
-        const std::string handler = target->click_handler();
-        dispatch(handler);
-        break;
-      }
-      if (overlay_tree_ != nullptr &&
-          find_blocking_element(overlay_tree_.get(), point) != nullptr) {
-        break;
-      }
-      if (Element *target = find_clickable(tree_.get(), point)) {
-        if (auto *input = dynamic_cast<TextInputElement *>(target)) {
-          if (!input->editing()) {
-            begin_text_edit(target);
-          }
-          break;
-        }
-        if (auto *slider = dynamic_cast<SliderElement *>(target)) {
-          slider->click_at(point.x);
-          commit_slider(slider);
-          break;
-        }
-        const std::string handler = target->click_handler();
-        play_sound_for(handler);
-        dispatch(handler);
-      }
+      handle_press({converted.button.x, converted.button.y});
     }
     break;
   case SDL_EVENT_MOUSE_MOTION:
-    focus_engaged_ = false;
+    if (event.motion.which == SDL_TOUCH_MOUSEID) {
+      break;
+    }
     {
       SDL_Event converted = event;
       SDL_ConvertEventToRenderCoordinates(renderer_.handle(), &converted);
@@ -835,44 +929,13 @@ void UiSystem::handle_event(const SDL_Event &event) {
       if (mouse_observer_) {
         mouse_observer_(point.x, point.y);
       }
-      std::vector<Element *> path;
-      if (Element *blocking = find_blocking_element(overlay_tree_.get(), point)) {
-        if (hover_path(blocking, point, path)) {
-          path.insert(path.begin(), overlay_tree_.get());
-        }
-      }
-      if (path.empty()) {
-        hover_path(tree_.get(), point, path);
-      }
-      if (path != hover_chain_) {
-        for (Element *e : hover_chain_) {
-          e->set_hovered(false);
-        }
-        Element *hover_target = nullptr;
-        for (auto iterator = path.rbegin(); iterator != path.rend();
-             ++iterator) {
-          if ((*iterator)->interactive()) {
-            hover_target = *iterator;
-            break;
-          }
-        }
-        if (hover_target != nullptr) {
-          hover_target->set_hovered(true);
-        }
-        hover_chain_ = std::move(path);
-      }
+      update_hover(point);
     }
     break;
   case SDL_EVENT_MOUSE_WHEEL: {
-    float mx = 0.0F;
-    float my = 0.0F;
-    SDL_GetMouseState(&mx, &my);
-    SDL_Event motion{};
-    motion.type = SDL_EVENT_MOUSE_MOTION;
-    motion.motion.x = mx;
-    motion.motion.y = my;
-    SDL_ConvertEventToRenderCoordinates(renderer_.handle(), &motion);
-    const Vec2 point{motion.motion.x, motion.motion.y};
+    SDL_Event converted = event;
+    SDL_ConvertEventToRenderCoordinates(renderer_.handle(), &converted);
+    const Vec2 point{converted.wheel.mouse_x, converted.wheel.mouse_y};
     const float delta = -event.wheel.y;
     Element *target = overlay_tree_ ? overlay_tree_->scroll_hit_test(point)
                                     : nullptr;

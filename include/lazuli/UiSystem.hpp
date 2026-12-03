@@ -123,9 +123,15 @@ private:
   Element *find_hoverable(Element *element, const Vec2 &point) const;
   bool hover_path(Element *e, const Vec2 &p,
                   std::vector<Element *> &path) const;
+  void update_hover(const Vec2 &point);
+  void handle_press(const Vec2 &point);
   SDL_FingerID scroll_finger_ = 0;
   Element *scroll_target_ = nullptr;
   float scroll_last_y_ = 0.0F;
+  float scroll_start_x_ = 0.0F;
+  float scroll_start_y_ = 0.0F;
+  bool scroll_dragged_ = false;
+  bool touch_active_ = false;
   Panorama panorama_;
   ElementRegistry &registry_;
   SdlRenderer renderer_;

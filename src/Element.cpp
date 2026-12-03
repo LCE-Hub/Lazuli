@@ -867,8 +867,17 @@ public:
                 bounds_.height - in_t - in_b};
   }
 
-  Element *scroll_hit_test(const Vec2 &point) {
-    return bounds_.contains(point) ? this : nullptr;
+  Element *scroll_hit_test(const Vec2 &point) override {
+    if (!style_.visible || !bounds_.contains(point)) {
+      return nullptr;
+    }
+    for (auto iterator = children_.rbegin(); iterator != children_.rend();
+         ++iterator) {
+      if (Element *found = (*iterator)->scroll_hit_test(point)) {
+        return found;
+      }
+    }
+    return autoscroll_duration_ > 0.0F ? nullptr : this;
   }
 
   bool scroll_to(const Rect &target) override {
