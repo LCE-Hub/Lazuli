@@ -1,4 +1,5 @@
 #include "lazuli/Element.hpp"
+#include "lazuli/Log.hpp"
 #include "lazuli/RenderContext.hpp"
 #include <algorithm>
 #include <cctype>
@@ -723,7 +724,7 @@ public:
     const float cap =
         style_.height.value_or(style_.maxHeight.value_or(content_height));
     measured_.width = clamped_width(contentWidth + hspace());
-    measured_.height = std::min(content_height, cap);
+    if (attribute("hcap")!="true") {measured_.height = std::min(content_height, cap);} else {measured_.height = cap;} //neo: apply height cap instead of minimum
   }
 
   void arrange(const Rect &rect) override {
