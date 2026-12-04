@@ -3,6 +3,8 @@
 #include "lazuli/Binding.hpp"
 #include <algorithm>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <sstream>
 namespace lazuli {
 namespace {
@@ -117,6 +119,83 @@ bool UiDocument::load_from_string(std::string_view xml,
   (void)base_dir;
   ++revision_;
   return errors_.empty();
+}
+
+bool UiDocument::replace_view_from_file(const std::filesystem::path &path,
+                                        const std::string &view_id,
+                                        std::string *error) {
+  std::ifstream stream(path, std::ios::binary);
+  if (!stream) {
+    if (error != nullptr) {
+      *error = "failed to read " + path.string();
+    }
+    return false;
+  }
+  const std::string xml((std::istreambuf_iterator<char>(stream)),
+                        std::istreambuf_iterator<char>());
+  auto document = std::make_unique<pugi::xml_document>();
+  const pugi::xml_parse_result result =
+      document->load_buffer(xml.data(), xml.size());
+  if (!result) {
+    if (error != nullptr) {
+      *error = path.string() + ": " + result.description();
+    }
+    return false;
+  }
+  const pugi::xml_node root = document->child("ui");
+  if (!root) {
+    if (error != nullptr) {
+      *error = path.string() + ": missing <ui> root";
+    }
+    return false;
+  }
+  ViewDefinition definition;
+  pugi::xml_node view_node;
+  for (const pugi::xml_node child : root.children("view")) {
+    if (child.attribute("id").as_string() != view_id) {
+      continue;
+    }
+    definition.id = view_id;
+    definition.base = child.attribute("base").as_string();
+    for (const pugi::xml_node tooltip : child.children("tooltip")) {
+      TooltipDefinition entry;
+      entry.icon = tooltip.attribute("icon").as_string();
+      entry.label = trimmed(tooltip.text().get());
+      entry.action = trimmed(tooltip.attribute("action").as_string());
+      definition.tooltips.push_back(std::move(entry));
+    }
+    view_node = child;
+    break;
+  }
+  if (!view_node) {
+    if (error != nullptr) {
+      *error = path.string() + ": view " + view_id + " not found";
+    }
+    return false;
+  }
+  documents_.push_back(std::move(document));
+  for (const pugi::xml_node child : root.children("style")) {
+    for (const StyleRule &rule : parse_style_block(child.text().get())) {
+      styles_.rules.push_back(rule);
+    }
+  }
+  for (const pugi::xml_node child : root.children("template")) {
+    templates_[child.attribute("name").as_string()] = child;
+  }
+  bool replaced = false;
+  for (ViewDefinition &existing : views_) {
+    if (existing.id == view_id) {
+      existing = definition;
+      replaced = true;
+      break;
+    }
+  }
+  if (!replaced) {
+    views_.push_back(definition);
+  }
+  view_nodes_[view_id] = view_node;
+  ++revision_;
+  return true;
 }
 
 void UiDocument::collect(pugi::xml_node root) {

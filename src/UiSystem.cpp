@@ -314,6 +314,26 @@ void UiSystem::navigate_back() {
   dirty_ = true;
 }
 
+bool UiSystem::load_view_xml(const std::string &view_id,
+                             const std::filesystem::path &path,
+                             std::string *error) {
+  if (!screens_.contains(view_id) || !document_.has_view(view_id)) {
+    if (error != nullptr) {
+      *error = "unknown view " + view_id;
+    }
+    return false;
+  }
+  std::string message;
+  if (!document_.replace_view_from_file(path, view_id, &message)) {
+    if (error != nullptr) {
+      *error = std::move(message);
+    }
+    return false;
+  }
+  dirty_ = true;
+  return true;
+}
+
 void UiSystem::dispatch(const std::string &handler) {
   if (handler.rfind("overlay.toasts.click:", 0) == 0 ||
       handler.rfind("overlay.toasts.dismiss:", 0) == 0) {

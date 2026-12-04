@@ -32,6 +32,9 @@ public:
   bool load_directory(const std::filesystem::path &directory);
   bool load_from_string(std::string_view xml,
                         const std::filesystem::path &base_dir);
+  bool replace_view_from_file(const std::filesystem::path &path,
+                              const std::string &view_id,
+                              std::string *error = nullptr);
 
   const StyleSheet &styles() const { return styles_; }
   const std::vector<ViewDefinition> &views() const { return views_; }

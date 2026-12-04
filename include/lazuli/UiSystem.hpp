@@ -77,6 +77,9 @@ public:
   bool text_edited() const { return text_edited_; }
   void navigate(const std::string &view_id);
   void navigate_back();
+  bool load_view_xml(const std::string &view_id,
+                     const std::filesystem::path &path,
+                     std::string *error = nullptr);
   std::string translate(const std::string &key) const {
     return i18n_.translate(key);
   }
@@ -87,6 +90,7 @@ public:
   void invalidate() { dirty_ = true; }
   void push_toast(std::string title, std::string message,
                   ToastVariant variant, std::string on_click = "");
+  void dispatch_action(const std::string &handler) { dispatch(handler); }
   const std::string &current_view() const { return current_view_; }
   void set_controller_type(ControllerType type);
   void focus_element(const std::string &id);
