@@ -2,10 +2,15 @@
 #include "lazuli/Binding.hpp"
 #include "lazuli/Log.hpp"
 #include <SDL3/SDL.h>
+#include <stb_image_write.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <sstream>
 #include <utility>
+#include <vector>
 namespace lazuli {
 namespace {
 using ScrollStates = std::vector<std::pair<std::string, std::pair<float, float>>>;
@@ -52,6 +57,99 @@ Element *find_blocking_element(Element *element, const Vec2 &point) {
   }
   return nullptr;
 }
+std::string base64_encode(const std::uint8_t *data, std::size_t size) {
+  static constexpr char table[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  out.reserve(((size + 2) / 3) * 4);
+  std::size_t i = 0;
+  while (i + 2 < size) {
+    const std::uint32_t value = (static_cast<std::uint32_t>(data[i]) << 16) |
+                                (static_cast<std::uint32_t>(data[i + 1]) << 8) |
+                                static_cast<std::uint32_t>(data[i + 2]);
+    out.push_back(table[(value >> 18) & 0x3F]);
+    out.push_back(table[(value >> 12) & 0x3F]);
+    out.push_back(table[(value >> 6) & 0x3F]);
+    out.push_back(table[value & 0x3F]);
+    i += 3;
+  }
+  if (i < size) {
+    const std::uint32_t value = static_cast<std::uint32_t>(data[i]) << 16 |
+                                (i + 1 < size
+                                     ? static_cast<std::uint32_t>(data[i + 1]) << 8
+                                     : 0);
+    out.push_back(table[(value >> 18) & 0x3F]);
+    out.push_back(table[(value >> 12) & 0x3F]);
+    out.push_back(i + 1 < size ? table[(value >> 6) & 0x3F] : '=');
+    out.push_back('=');
+  }
+  return out;
+}
+
+std::string escape_dump(std::string value) {
+  std::string out;
+  out.reserve(value.size());
+  for (const char c : value) {
+    if (c == '\\') {
+      out += "\\\\";
+    } else if (c == '"') {
+      out += "\\\"";
+    } else if (c == '\n') {
+      out += "\\n";
+    } else if (c == '\r') {
+      out += "\\r";
+    } else if (c == '\t') {
+      out += "\\t";
+    } else {
+      out.push_back(c);
+    }
+  }
+  return out;
+}
+
+void dump_element(const Element *element, std::ostringstream &out, int depth) {
+  if (element == nullptr) {
+    return;
+  }
+  const std::string indent(static_cast<std::size_t>(depth) * 2, ' ');
+  out << indent << "<" << element->tag();
+  if (!element->id().empty()) {
+    out << " id=\"" << escape_dump(element->id()) << "\"";
+  }
+  if (!element->classes().empty()) {
+    out << " class=\"";
+    for (std::size_t i = 0; i < element->classes().size(); ++i) {
+      if (i > 0) {
+        out << " ";
+      }
+      out << escape_dump(element->classes()[i]);
+    }
+    out << "\"";
+  }
+  for (const auto &[key, value] : element->attributes()) {
+    if (key == "id" || key == "class") {
+      continue;
+    }
+    out << " " << key << "=\"" << escape_dump(value) << "\"";
+  }
+  const Rect bounds = element->bounds();
+  const Size measured = element->measured();
+  out << " bounds=(" << bounds.x << "," << bounds.y << "," << bounds.width << ","
+      << bounds.height << ")";
+  out << " measured=(" << measured.width << "," << measured.height << ")";
+  if (element->has_click_handler()) {
+    out << " onClick=\"" << escape_dump(element->click_handler()) << "\"";
+  }
+  if (!element->style().visible) {
+    out << " hidden";
+  }
+  out << ">\n";
+  for (const auto &child : element->children()) {
+    dump_element(child.get(), out, depth + 1);
+  }
+  out << indent << "</" << element->tag() << ">\n";
+}
+
 bool element_in_tree(const Element *root, const Element *target) {
   if (root == nullptr || target == nullptr) {
     return false;
@@ -719,6 +817,153 @@ bool UiSystem::hover_path(Element *e, const Vec2 &p,
   return true;
 }
 
+std::string UiSystem::dump_ui() const {
+  std::ostringstream out;
+  out << "view=" << (current_view_.empty() ? "<none>" : current_view_) << "\n";
+  out << "dirty=" << (dirty_ ? "true" : "false") << "\n";
+  out << "focus=" << focus_ << "\n";
+  out << "focus_engaged=" << (focus_engaged_ ? "true" : "false") << "\n";
+  if (!focus_scope_id_.empty()) {
+    out << "focus_scope=" << focus_scope_id_ << "\n";
+  }
+  out << "tree:\n";
+  dump_element(tree_.get(), out, 1);
+  if (overlay_tree_ != nullptr) {
+    out << "overlay:\n";
+    dump_element(overlay_tree_.get(), out, 1);
+  }
+  return out.str();
+}
+
+void UiSystem::request_screenshot(
+    std::shared_ptr<std::promise<std::string>> promise) {
+  std::lock_guard<std::mutex> lock(screenshot_mutex_);
+  screenshot_promise_ = std::move(promise);
+}
+
+bool UiSystem::emulate_input(const std::vector<std::string> &args, std::string &error) { //neo: note: `error` is hardcoded specifically for EDB
+  if (args.empty()) {
+    error = "usage: KEYPRESS <KEY|TEXT|MOUSE|MOUSEMOVE|SCROLL|PAD> ...";
+    return false;
+  }
+  std::string kind = args[0];
+  std::transform(kind.begin(), kind.end(), kind.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+  if (kind == "KEY") {
+    if (args.size() != 2) {
+      error = "usage: KEYPRESS KEY <name>";
+      return false;
+    }
+    const SDL_Keycode key = SDL_GetKeyFromName(args[1].c_str());
+    const SDL_Scancode scancode = SDL_GetScancodeFromName(args[1].c_str());
+    if (key == SDLK_UNKNOWN && scancode == SDL_SCANCODE_UNKNOWN) {
+      error = "unknown key: " + args[1];
+      return false;
+    }
+    SDL_Event down{};
+    down.type = SDL_EVENT_KEY_DOWN;
+    down.key.key = key;
+    down.key.scancode = scancode;
+    down.key.down = true;
+    down.key.repeat = false;
+    handle_event(down);
+    SDL_Event up{};
+    up.type = SDL_EVENT_KEY_UP;
+    up.key.key = key;
+    up.key.scancode = scancode;
+    up.key.down = false;
+    up.key.repeat = false;
+    handle_event(up);
+    return true;
+  }
+  if (kind == "TEXT") {
+    if (args.size() != 2) {
+      error = "usage: KEYPRESS TEXT <text>";
+      return false;
+    }
+    SDL_Event event{};
+    event.type = SDL_EVENT_TEXT_INPUT;
+    event.text.text = args[1].c_str();
+    handle_event(event);
+    return true;
+  }
+  if (kind == "MOUSE") {
+    if (args.size() != 3) {
+      error = "usage: KEYPRESS MOUSE <x> <y>";
+      return false;
+    }
+    const float x = std::strtof(args[1].c_str(), nullptr);
+    const float y = std::strtof(args[2].c_str(), nullptr);
+    update_hover({x, y});
+    handle_press({x, y});
+    return true;
+  }
+  if (kind == "MOUSEMOVE") {
+    if (args.size() != 3) {
+      error = "usage: KEYPRESS MOUSEMOVE <x> <y>";
+      return false;
+    }
+    const float x = std::strtof(args[1].c_str(), nullptr);
+    const float y = std::strtof(args[2].c_str(), nullptr);
+    update_hover({x, y});
+    return true;
+  }
+  if (kind == "SCROLL") {
+    if (args.size() != 2 && args.size() != 4) {
+      error = "usage: KEYPRESS SCROLL <dy> [x y]";
+      return false;
+    }
+    const float dy = std::strtof(args[1].c_str(), nullptr);
+    float x = static_cast<float>(logical_width_) * 0.5F;
+    float y = static_cast<float>(logical_height_) * 0.5F;
+    if (args.size() == 4) {
+      x = std::strtof(args[2].c_str(), nullptr);
+      y = std::strtof(args[3].c_str(), nullptr);
+    }
+    Element *target = overlay_tree_ ? overlay_tree_->scroll_hit_test({x, y})
+                                    : nullptr;
+    if (target == nullptr && tree_) {
+      target = tree_->scroll_hit_test({x, y});
+    }
+    if (target != nullptr) {
+      target->on_wheel(dy);
+    }
+    return true;
+  }
+  if (kind == "PAD") {
+    if (args.size() != 2) {
+      error = "usage: KEYPRESS PAD <button>";
+      return false;
+    }
+    const SDL_GamepadButton button =
+        SDL_GetGamepadButtonFromString(args[1].c_str());
+    if (button == SDL_GAMEPAD_BUTTON_INVALID) {
+      error = "unknown gamepad button: " + args[1];
+      return false;
+    }
+    SDL_Event down{};
+    down.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    down.gbutton.button = static_cast<Uint8>(button);
+    down.gbutton.down = true;
+    handle_event(down);
+    SDL_Event up{};
+    up.type = SDL_EVENT_GAMEPAD_BUTTON_UP;
+    up.gbutton.button = static_cast<Uint8>(button);
+    up.gbutton.down = false;
+    handle_event(up);
+    return true;
+  }
+
+  const SDL_Keycode key = SDL_GetKeyFromName(args[0].c_str());
+  const SDL_Scancode scancode = SDL_GetScancodeFromName(args[0].c_str());
+  if (key != SDLK_UNKNOWN || scancode != SDL_SCANCODE_UNKNOWN) {
+    std::vector<std::string> key_args = {"KEY", args[0]};
+    return emulate_input(key_args, error);
+  }
+  error = "unknown input: " + args[0];
+  return false;
+}
+
 void UiSystem::render() {
   update_notifications();
   TextInputElement *typing = active_text_input();
@@ -744,6 +989,42 @@ void UiSystem::render() {
     tree_->render(renderer_);
   if (overlay_tree_ != nullptr)
     overlay_tree_->render(renderer_);
+  std::shared_ptr<std::promise<std::string>> screenshot_promise;
+  {
+    std::lock_guard<std::mutex> lock(screenshot_mutex_);
+    screenshot_promise = std::move(screenshot_promise_);
+  }
+  if (screenshot_promise) {
+    std::string result;
+    SDL_Surface *surface = SDL_RenderReadPixels(r, nullptr);
+    if (surface == nullptr) {
+      result = std::string("ERR capture failed: ") + SDL_GetError();
+    } else {
+      SDL_Surface *converted =
+          SDL_ConvertSurface(surface, SDL_PIXELFORMAT_RGBA32);
+      SDL_DestroySurface(surface);
+      if (converted == nullptr) {
+        result = std::string("ERR convert failed: ") + SDL_GetError();
+      } else {
+        std::vector<std::uint8_t> png;
+        const auto write_func = [](void *context, void *data, int size) {
+          auto *out = static_cast<std::vector<std::uint8_t> *>(context);
+          auto *bytes = static_cast<std::uint8_t *>(data);
+          out->insert(out->end(), bytes, bytes + size);
+        };
+        const int ok = stbi_write_png_to_func(
+            write_func, &png, converted->w, converted->h, 4, converted->pixels,
+            converted->pitch);
+        if (ok == 0 || png.empty()) {
+          result = "ERR png encode failed";
+        } else {
+          result = base64_encode(png.data(), png.size());
+        }
+        SDL_DestroySurface(converted);
+      }
+    }
+    screenshot_promise->set_value(std::move(result));
+  }
   renderer_.end_frame();
 }
 

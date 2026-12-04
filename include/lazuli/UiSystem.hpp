@@ -11,8 +11,10 @@
 #include <SDL3/SDL_events.h>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -98,6 +100,9 @@ public:
   std::vector<Element *> hover_chain_;
   void handle_event(const SDL_Event &event);
   void render();
+  std::string dump_ui() const;
+  void request_screenshot(std::shared_ptr<std::promise<std::string>> promise);
+  bool emulate_input(const std::vector<std::string> &args, std::string &error);
 
 private:
   void register_handlers();
@@ -176,5 +181,7 @@ private:
   uint64_t view_entered_ticks_ = 0U;
   int logical_width_ = 1280;
   int logical_height_ = 720;
+  mutable std::mutex screenshot_mutex_;
+  std::shared_ptr<std::promise<std::string>> screenshot_promise_;
 };
 } // namespace lazuli
