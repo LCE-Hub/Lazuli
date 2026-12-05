@@ -928,6 +928,61 @@ ComputedStyle StyleSheet::applyTo(const ComputedStyle &base,
   return result;
 }
 
+namespace {
+std::string style_key(const std::string &tag, const std::string &id,
+                      const std::vector<std::string> &classes) {
+  std::string key;
+  key.reserve(tag.size() + id.size() + 8);
+  key += tag;
+  key += '\x1f';
+  key += id;
+  key += '\x1f';
+  for (const std::string &cls : classes) {
+    key += cls;
+    key += '\x1e';
+  }
+  return key;
+}
+} // namespace
+
+const ComputedStyle &StyleSheet::compute(
+    const std::string &tag, const std::string &id,
+    const std::vector<std::string> &classes, bool hovered) const {
+  if (cached_rule_count_ != rules.size()) {
+    computed_cache_.clear();
+    descendant_cache_.clear();
+    cached_rule_count_ = rules.size();
+  }
+  std::string key = style_key(tag, id, classes);
+  key += hovered ? '\x01' : '\x00';
+  const auto found = computed_cache_.find(key);
+  if (found != computed_cache_.end()) {
+    return found->second;
+  }
+  return computed_cache_
+      .emplace(std::move(key),
+               applyTo(ComputedStyle{}, tag, id, classes, hovered))
+      .first->second;
+}
+
+const std::vector<DescendantHover> &StyleSheet::matching_descendants_cached(
+    const std::string &tag, const std::string &id,
+    const std::vector<std::string> &classes) const {
+  if (cached_rule_count_ != rules.size()) {
+    computed_cache_.clear();
+    descendant_cache_.clear();
+    cached_rule_count_ = rules.size();
+  }
+  std::string key = style_key(tag, id, classes);
+  const auto found = descendant_cache_.find(key);
+  if (found != descendant_cache_.end()) {
+    return found->second;
+  }
+  return descendant_cache_
+      .emplace(std::move(key), matching_descendants(tag, id, classes))
+      .first->second;
+}
+
 std::vector<DescendantHover> StyleSheet::matching_descendants(
     const std::string &tag, const std::string &id,
     const std::vector<std::string> &classes) const {

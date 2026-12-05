@@ -1,5 +1,6 @@
 #pragma once
 #include "lazuli/Types.hpp"
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -122,9 +123,20 @@ struct StyleSheet {
                         const std::string &id,
                         const std::vector<std::string> &classes,
                         bool hovered = false) const;
+  const ComputedStyle &compute(const std::string &tag, const std::string &id,
+                               const std::vector<std::string> &classes,
+                               bool hovered = false) const;
   std::vector<DescendantHover>
   matching_descendants(const std::string &tag, const std::string &id,
                        const std::vector<std::string> &classes) const;
+  const std::vector<DescendantHover> &
+  matching_descendants_cached(const std::string &tag, const std::string &id,
+                              const std::vector<std::string> &classes) const;
+
+private:
+  mutable std::map<std::string, ComputedStyle> computed_cache_;
+  mutable std::map<std::string, std::vector<DescendantHover>> descendant_cache_;
+  mutable std::size_t cached_rule_count_ = 0;
 };
 
 bool parse_color(std::string_view text, Color &out);

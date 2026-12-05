@@ -516,9 +516,8 @@ void ViewBuilder::apply_styles(
     const std::string &inline_style,
     const std::map<std::string, std::string> &style_attributes) const {
   const auto build = [&](bool hovered) {
-    ComputedStyle style;
-    style = document_.styles().applyTo(style, node.name(), element.id(),
-                                       element.classes(), hovered);
+    ComputedStyle style = document_.styles().compute(
+        node.name(), element.id(), element.classes(), hovered);
     if (!inline_style.empty()) {
       style = ComputedStyle::merge(style, parse_inline_style(inline_style));
     }
@@ -533,7 +532,7 @@ void ViewBuilder::apply_styles(
   if (hover.hovered) {
     element.set_hover_style(std::move(hover));
   }
-  element.set_descendant_hovers(document_.styles().matching_descendants(
+  element.set_descendant_hovers(document_.styles().matching_descendants_cached(
       node.name(), element.id(), element.classes()));
 }
 } // namespace lazuli
