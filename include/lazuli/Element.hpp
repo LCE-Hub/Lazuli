@@ -168,6 +168,8 @@ public:
   const std::string &on_change() const { return attribute("onchange"); }
 
 private:
+  int min_ = 0;
+  int max_ = 100;
   int value_ = 0;
   float label_width_ = 0.0F;
   float label_height_ = 0.0F;

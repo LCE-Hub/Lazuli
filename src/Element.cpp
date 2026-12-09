@@ -1076,18 +1076,25 @@ void SliderElement::measure(const MeasureContext &context,
     label_width_ = 0.0F;
     label_height_ = 0.0F;
   }
-  value_ = std::clamp(std::atoi(attribute("value").c_str()), 0, 100);
+  min_ = std::atoi(attribute("min").empty() ? "0" : attribute("min").c_str());
+  max_ = std::atoi(attribute("max").empty() ? "100" : attribute("max").c_str());
+  if (max_ < min_) {
+    max_ = min_;
+  }
+  value_ = std::clamp(std::atoi(attribute("value").c_str()), min_, max_);
   measured_.width = clamped_width(style_.width.value_or(600.0F));
   measured_.height = clamped_height(style_.height.value_or(40.0F));
 }
 void SliderElement::arrange(const Rect &rect) { bounds_ = rect; }
 void SliderElement::adjust(int delta) {
-  value_ = std::clamp(value_ + delta, 0, 100);
+  value_ = std::clamp(value_ + delta, min_, max_);
 }
 void SliderElement::click_at(float x) {
   const float width = std::max(1.0F, bounds_.width);
-  value_ =
-      std::clamp(static_cast<int>((x - bounds_.x) / width * 100.0F), 0, 100);
+  const int range = std::max(1, max_ - min_);
+  value_ = std::clamp(
+      min_ + static_cast<int>(((x - bounds_.x) / width) * static_cast<float>(range) + 0.5F),
+      min_, max_);
 }
 void SliderElement::render(RenderContext &context,
                            const TextStyle &inherited) const {
@@ -1096,8 +1103,10 @@ void SliderElement::render(RenderContext &context,
   }
   render_box(context, *this);
   const float handle_width = 20.0F;
+  const int range = std::max(1, max_ - min_);
   const float fraction =
-      static_cast<float>(value_) / 100.0F * (bounds_.width - handle_width);
+      static_cast<float>(value_ - min_) / static_cast<float>(range) *
+      (bounds_.width - handle_width);
   context.draw_image(
       "/images/Slider_Handle.png",
       Rect{bounds_.x + fraction, bounds_.y, handle_width, bounds_.height},
