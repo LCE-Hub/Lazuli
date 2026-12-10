@@ -950,9 +950,12 @@ void TextInputElement::end_edit(bool commit) {
     return;
   }
   if (commit) {
-    buffer_ = text();
+    StringMap attrs = attributes();
+    attrs["value"] = buffer_;
+    set_attributes(std::move(attrs));
   }
   editing_ = false;
+  buffer_.clear();
 }
 std::string TextInputElement::text() const {
   return editing_ ? buffer_ : attribute("value");
@@ -1079,7 +1082,7 @@ void SliderElement::measure(const MeasureContext &context,
   min_ = std::atoi(attribute("min").empty() ? "0" : attribute("min").c_str());
   max_ = std::atoi(attribute("max").empty() ? "100" : attribute("max").c_str());
   if (max_ < min_) {
-    max_ = min_;
+    std::swap(min_, max_);
   }
   value_ = std::clamp(std::atoi(attribute("value").c_str()), min_, max_);
   measured_.width = clamped_width(style_.width.value_or(600.0F));
@@ -1087,9 +1090,15 @@ void SliderElement::measure(const MeasureContext &context,
 }
 void SliderElement::arrange(const Rect &rect) { bounds_ = rect; }
 void SliderElement::adjust(int delta) {
+  if (max_ < min_) {
+    std::swap(min_, max_);
+  }
   value_ = std::clamp(value_ + delta, min_, max_);
 }
 void SliderElement::click_at(float x) {
+  if (max_ < min_) {
+    std::swap(min_, max_);
+  }
   const float width = std::max(1.0F, bounds_.width);
   const int range = std::max(1, max_ - min_);
   value_ = std::clamp(

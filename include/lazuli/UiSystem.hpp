@@ -128,6 +128,7 @@ private:
   void release_text_edit(bool commit);
   void adjust_slider(SliderElement *slider, int delta);
   void commit_slider(SliderElement *slider);
+  void set_slider_from_pointer(SliderElement *slider, float x);
   Element *find_clickable(Element *element, const Vec2 &point) const;
   Element *find_hoverable(Element *element, const Vec2 &point) const;
   bool hover_path(Element *e, const Vec2 &p,
@@ -141,6 +142,12 @@ private:
   float scroll_start_y_ = 0.0F;
   bool scroll_dragged_ = false;
   bool touch_active_ = false;
+  SliderElement *active_slider_ = nullptr;
+  SDL_FingerID slider_finger_ = 0;
+  bool slider_mouse_drag_ = false;
+  std::string active_slider_on_change_;
+  int active_slider_start_value_ = 0;
+  int active_slider_last_value_ = 0;
   Panorama panorama_;
   ElementRegistry &registry_;
   SdlRenderer renderer_;

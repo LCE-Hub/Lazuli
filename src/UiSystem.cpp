@@ -501,6 +501,12 @@ void UiSystem::rebuild() {
   scroll_finger_ = 0;
   scroll_dragged_ = false;
   touch_active_ = false;
+  active_slider_ = nullptr;
+  slider_finger_ = 0;
+  slider_mouse_drag_ = false;
+  active_slider_on_change_.clear();
+  active_slider_start_value_ = 0;
+  active_slider_last_value_ = 0;
   ScrollStates scroll_states;
   if (tree_ != nullptr && built_view_ == current_view_) {
     capture_scroll(tree_.get(), "", scroll_states);
@@ -576,6 +582,14 @@ void UiSystem::rebuild_overlay() {
   scroll_finger_ = 0;
   scroll_dragged_ = false;
   touch_active_ = false;
+  if (active_slider_ != nullptr &&
+      element_in_tree(overlay_tree_.get(), active_slider_)) {
+    active_slider_ = nullptr;
+    slider_finger_ = 0;
+    slider_mouse_drag_ = false;
+    active_slider_on_change_.clear();
+    active_slider_start_value_ = 0;
+  }
   ScrollStates scroll_states;
   if (overlay_tree_ != nullptr) {
     if (element_in_tree(overlay_tree_.get(), active_text_)) {
@@ -786,15 +800,68 @@ void UiSystem::release_text_edit(bool commit) {
 }
 
 void UiSystem::adjust_slider(SliderElement *slider, int delta) {
+  active_slider_on_change_ = slider->on_change();
   slider->adjust(delta);
   commit_slider(slider);
+  active_slider_on_change_.clear();
 }
 
 void UiSystem::commit_slider(SliderElement *slider) {
-  if (slider->on_change().empty()) {
+  const std::string handler = active_slider_on_change_.empty()
+                                  ? slider->on_change()
+                                  : active_slider_on_change_;
+  if (handler.empty()) {
     return;
   }
-  dispatch(slider->on_change() + ":" + std::to_string(slider->value()));
+  dispatch(handler + ":" + std::to_string(slider->value()));
+}
+
+void UiSystem::set_slider_from_pointer(SliderElement *slider, float x) {
+  if (active_slider_on_change_.empty()) {
+    active_slider_on_change_ = slider->on_change();
+    active_slider_start_value_ = slider->value();
+    active_slider_last_value_ = slider->value();
+  }
+  const int before = slider->value();
+  slider->click_at(x);
+  active_slider_last_value_ = slider->value();
+  if (slider->value() != before) {
+    StringMap attrs = slider->attributes();
+    const std::string old_value = std::to_string(before);
+    const std::string new_value = std::to_string(slider->value());
+    auto label_it = attrs.find("label");
+    if (label_it != attrs.end()) {
+      std::size_t pos = std::string::npos;
+      std::size_t search = 0;
+      while (true) {
+        const std::size_t found = label_it->second.find(old_value, search);
+        if (found == std::string::npos) {
+          break;
+        }
+        const std::size_t end = found + old_value.size();
+        const bool start_ok =
+            found == 0 ||
+            (label_it->second[found - 1] < '0' || label_it->second[found - 1] > '9');
+        const bool end_ok =
+            end == label_it->second.size() ||
+            label_it->second[end] == '%' || label_it->second[end] == ' ' ||
+            (label_it->second[end] < '0' || label_it->second[end] > '9');
+        if (start_ok && end_ok) {
+          pos = found;
+          break;
+        }
+        search = found + 1;
+      }
+      if (pos != std::string::npos) {
+        label_it->second.replace(pos, old_value.size(), new_value);
+      }
+    }
+    attrs["value"] = new_value;
+    slider->set_attributes(std::move(attrs));
+    if (!active_slider_on_change_.empty()) {
+      dispatch(active_slider_on_change_ + ":" + new_value);
+    }
+  }
 }
 
 void UiSystem::update_panorama() {
@@ -968,7 +1035,9 @@ void UiSystem::render() {
   update_notifications();
   TextInputElement *typing = active_text_input();
   const bool editing_text = typing != nullptr && typing->editing();
-  if (dirty_ && !editing_text) {
+  const bool dragging_slider =
+      active_slider_ != nullptr && (slider_mouse_drag_ || slider_finger_ != 0);
+  if (dirty_ && !editing_text && !dragging_slider) {
     rebuild();
   } else if (overlay_dirty_) {
     rebuild_overlay();
@@ -1105,8 +1174,11 @@ void UiSystem::handle_press(const Vec2 &point) {
       return;
     }
     if (auto *slider = dynamic_cast<SliderElement *>(target)) {
-      slider->click_at(point.x);
-      commit_slider(slider);
+      active_slider_ = slider;
+      slider_mouse_drag_ = true;
+      active_slider_on_change_.clear();
+      active_slider_start_value_ = slider->value();
+      set_slider_from_pointer(slider, point.x);
       return;
     }
     const std::string handler = target->click_handler();
@@ -1163,6 +1235,21 @@ void UiSystem::handle_event(const SDL_Event &event) {
       mouse_observer_(point.x, point.y);
     }
     update_hover(point);
+    Element *press_target = nullptr;
+    if (Element *target = find_clickable(overlay_tree_.get(), point)) {
+      press_target = target;
+    } else if (overlay_tree_ == nullptr ||
+               find_blocking_element(overlay_tree_.get(), point) == nullptr) {
+      press_target = find_clickable(tree_.get(), point);
+    }
+    if (auto *slider = dynamic_cast<SliderElement *>(press_target)) {
+      active_slider_ = slider;
+      slider_finger_ = event.tfinger.fingerID;
+      active_slider_on_change_.clear();
+      active_slider_start_value_ = slider->value();
+      set_slider_from_pointer(slider, point.x);
+      break;
+    }
     if (overlay_tree_ != nullptr) {
       scroll_target_ = overlay_tree_->scroll_hit_test(point);
     }
@@ -1172,6 +1259,18 @@ void UiSystem::handle_event(const SDL_Event &event) {
     break;
   }
   case SDL_EVENT_FINGER_MOTION:
+    if (active_slider_ != nullptr && touch_active_ &&
+        event.tfinger.fingerID == slider_finger_) {
+      SDL_Event converted = event;
+      SDL_ConvertEventToRenderCoordinates(renderer_.handle(), &converted);
+      const Vec2 point{converted.tfinger.x, converted.tfinger.y};
+      if (mouse_observer_) {
+        mouse_observer_(point.x, point.y);
+      }
+      update_hover(point);
+      set_slider_from_pointer(active_slider_, point.x);
+      break;
+    }
     if (touch_active_ && event.tfinger.fingerID == scroll_finger_) {
       SDL_Event converted = event;
       SDL_ConvertEventToRenderCoordinates(renderer_.handle(), &converted);
@@ -1196,6 +1295,24 @@ void UiSystem::handle_event(const SDL_Event &event) {
     break;
   case SDL_EVENT_FINGER_UP:
   case SDL_EVENT_FINGER_CANCELED:
+    if ((active_slider_ != nullptr || !active_slider_on_change_.empty()) &&
+        touch_active_ && event.tfinger.fingerID == slider_finger_) {
+      if (active_slider_ != nullptr) {
+        SDL_Event converted = event;
+        SDL_ConvertEventToRenderCoordinates(renderer_.handle(), &converted);
+        set_slider_from_pointer(active_slider_, converted.tfinger.x);
+      }
+      active_slider_ = nullptr;
+      slider_finger_ = 0;
+      active_slider_on_change_.clear();
+      active_slider_start_value_ = 0;
+      active_slider_last_value_ = 0;
+      scroll_target_ = nullptr;
+      scroll_finger_ = 0;
+      scroll_dragged_ = false;
+      touch_active_ = false;
+      break;
+    }
     if (touch_active_ && event.tfinger.fingerID == scroll_finger_) {
       if (!scroll_dragged_) {
         SDL_Event converted = event;
@@ -1216,6 +1333,17 @@ void UiSystem::handle_event(const SDL_Event &event) {
     if (event.button.button == SDL_BUTTON_LEFT) {
       SDL_Event converted = event;
       SDL_ConvertEventToRenderCoordinates(renderer_.handle(), &converted);
+      if (slider_mouse_drag_) {
+        if (active_slider_ != nullptr) {
+          set_slider_from_pointer(active_slider_, converted.button.x);
+        }
+        active_slider_ = nullptr;
+        slider_mouse_drag_ = false;
+        active_slider_on_change_.clear();
+        active_slider_start_value_ = 0;
+        active_slider_last_value_ = 0;
+        break;
+      }
       handle_press({converted.button.x, converted.button.y});
     }
     break;
@@ -1231,6 +1359,27 @@ void UiSystem::handle_event(const SDL_Event &event) {
         mouse_observer_(point.x, point.y);
       }
       update_hover(point);
+      if (slider_mouse_drag_ && active_slider_ != nullptr) {
+        set_slider_from_pointer(active_slider_, point.x);
+      }
+    }
+    break;
+  case SDL_EVENT_MOUSE_BUTTON_UP:
+    if (event.button.button == SDL_BUTTON_LEFT && slider_mouse_drag_) {
+      if (active_slider_ != nullptr) {
+        SDL_Event converted = event;
+        SDL_ConvertEventToRenderCoordinates(renderer_.handle(), &converted);
+        set_slider_from_pointer(active_slider_, converted.button.x);
+      }
+      active_slider_ = nullptr;
+      slider_mouse_drag_ = false;
+      active_slider_on_change_.clear();
+      active_slider_start_value_ = 0;
+      active_slider_last_value_ = 0;
+      break;
+    }
+    if (touch_active_ || event.button.which == SDL_TOUCH_MOUSEID) {
+      break;
     }
     break;
   case SDL_EVENT_MOUSE_WHEEL: {
