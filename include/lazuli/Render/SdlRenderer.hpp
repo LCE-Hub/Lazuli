@@ -36,6 +36,9 @@ public:
   Size image_size(const std::string &source) const override;
   void draw_text(const std::string &text, const Rect &rect,
                  const ComputedStyle &style) override;
+  void draw_text_rotated(const std::string &text, const Rect &rect,
+                         const ComputedStyle &style,
+                         float angle_degrees, float scale) override;
   Size text_size(const std::string &text,
                  const ComputedStyle &style) const override;
   void push_clip(const Rect &rect) override;

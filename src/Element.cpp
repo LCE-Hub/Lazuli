@@ -3,6 +3,7 @@
 #include "lazuli/RenderContext.hpp"
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <utility>
@@ -635,6 +636,61 @@ private:
   float line_height_ = 0.0F;
   float leading_ = 0.0F;
   Align text_align_ = Align::Start;
+};
+
+class SplashElement : public Element {
+public:
+  std::string_view tag() const override { return "splash"; }
+  void measure(const MeasureContext &context, const TextStyle &text) override {
+    text_ = attribute("text");
+    if (text_.empty()) {
+      text_ = attribute("label");
+    }
+    const TextStyle resolved = resolve_text_style(style_, text);
+    ComputedStyle sizing = style_;
+    sizing.fontFamily = resolved.fontFamily;
+    sizing.fontSize = resolved.fontSize;
+    sizing.letterSpacing = resolved.letterSpacing;
+    sizing.bold = resolved.bold;
+    natural_ = context.text_size(text_, sizing);
+    measured_.width = style_.width.value_or(0.0F);
+    measured_.height = style_.height.value_or(natural_.height > 0.0F ? natural_.height : 20.0F);
+  }
+
+  void render(RenderContext &context, const TextStyle &text) const override {
+    if (!style_.visible || text_.empty()) {
+      return;
+    }
+    const ComputedStyle visual = visual_style();
+    const TextStyle resolved = resolve_text_style(visual, text);
+    ComputedStyle effective = visual;
+    effective.fontFamily = resolved.fontFamily;
+    effective.fontSize = resolved.fontSize;
+    effective.color = resolved.color;
+    effective.textShadow = resolved.textShadow;
+    effective.letterSpacing = resolved.letterSpacing;
+    effective.bold = resolved.bold;
+    float text_width = natural_.width;
+    if (text_width <= 0.0F) {
+      text_width = context.text_size(text_, effective).width;
+    }
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::steady_clock::now().time_since_epoch())
+                         .count();
+    const float t = static_cast<float>(now % 1000) / 1000.0F;
+    float sss = 1.8f - std::abs(std::sin(t * 3.14159265f * 2.0f) * 0.1f);
+    sss = sss * 100.0f / (text_width + 8 * 4);
+    Rect anchor = bounds_;
+    anchor.x = bounds_.x + bounds_.width * 0.72F;
+    anchor.y = bounds_.y - (text_width > 980 ? 34.0F : 68.0F);
+    anchor.width = bounds_.width;
+    anchor.height = bounds_.height * 2.0F;
+    context.draw_text_rotated(text_, anchor, effective, -17.0F, sss);
+  }
+
+private:
+  std::string text_;
+  Size natural_{};
 };
 
 class ButtonElement : public Element {
@@ -1360,6 +1416,8 @@ void register_builtin_elements() {
       "textinput", [] { return std::make_unique<TextInputElement>(); });
   registry.register_element("slider",
                             [] { return std::make_unique<SliderElement>(); });
+  registry.register_element("splash",
+                            [] { return std::make_unique<SplashElement>(); });
 }
 
 } // namespace lazuli

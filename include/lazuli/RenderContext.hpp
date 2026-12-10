@@ -22,6 +22,13 @@ public:
   virtual Size image_size(const std::string &source) const = 0;
   virtual void draw_text(const std::string &text, const Rect &rect,
                          const ComputedStyle &style) = 0;
+  virtual void draw_text_rotated(const std::string &text, const Rect &rect,
+                                 const ComputedStyle &style,
+                                 float angle_degrees, float scale) {
+    (void)angle_degrees;
+    (void)scale;
+    draw_text(text, rect, style);
+  }
   virtual Size text_size(const std::string &text,
                          const ComputedStyle &style) const = 0;
   virtual void push_clip(const Rect &rect) = 0;

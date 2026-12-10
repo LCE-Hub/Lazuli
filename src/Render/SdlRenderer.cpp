@@ -251,6 +251,50 @@ void SdlRenderer::draw_text(const std::string &text, const Rect &rect,
   paint(style.color, 0.0F, 0.0F);
 }
 
+void SdlRenderer::draw_text_rotated(const std::string &text, const Rect &rect,
+                                     const ComputedStyle &style,
+                                     float angle_degrees, float scale) {
+  if (text.empty()) {
+    return;
+  }
+  const Size natural = text_size(text, style);
+  if (natural.width <= 0.0F || natural.height <= 0.0F) {
+    return;
+  }
+  const float shadow_x = style.textShadow.enabled ? style.textShadow.offsetX : 0.0F;
+  const float shadow_y = style.textShadow.enabled ? style.textShadow.offsetY : 0.0F;
+  const int pad_x = static_cast<int>(std::ceil(std::max(0.0F, shadow_x) + 2.0F));
+  const int pad_y = static_cast<int>(std::ceil(std::max(0.0F, shadow_y) + 2.0F));
+  const int tex_w = static_cast<int>(std::ceil(natural.width)) + pad_x + 2;
+  const int tex_h = static_cast<int>(std::ceil(natural.height)) + pad_y + 2;
+  SDL_Texture *target = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA8888,
+                                          SDL_TEXTUREACCESS_TARGET, tex_w, tex_h);
+  if (target == nullptr) {
+    draw_text(text, rect, style);
+    return;
+  }
+  SDL_SetTextureBlendMode(target, SDL_BLENDMODE_BLEND);
+  SDL_SetTextureScaleMode(target, SDL_SCALEMODE_NEAREST);
+  SDL_Texture *previous = SDL_GetRenderTarget(renderer_);
+  SDL_SetRenderTarget(renderer_, target);
+  SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+  SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 0);
+  SDL_RenderClear(renderer_);
+  ComputedStyle local = style;
+  draw_text(text, Rect{0.0F, 0.0F, natural.width, natural.height}, local);
+  SDL_SetRenderTarget(renderer_, previous);
+  const float sss = scale;
+  const float dst_w = static_cast<float>(tex_w) * sss;
+  const float dst_h = static_cast<float>(tex_h) * sss;
+  const float anchor_x = rect.x + rect.width * 0.5F;
+  const float anchor_y = rect.y + rect.height;
+  SDL_FRect dst{anchor_x - dst_w * 0.5F, anchor_y - dst_h - 8.0F * sss, dst_w, dst_h};
+  SDL_FPoint center{dst_w * 0.5F, dst_h};
+  SDL_SetTextureAlphaMod(target, static_cast<uint8_t>(style.opacity * 255.0F));
+  SDL_RenderTextureRotated(renderer_, target, nullptr, &dst, angle_degrees, &center, SDL_FLIP_NONE);
+  SDL_DestroyTexture(target);
+}
+
 Size SdlRenderer::text_size(const std::string &text,
                             const ComputedStyle &style) const {
   const std::string family = family_for(style);
