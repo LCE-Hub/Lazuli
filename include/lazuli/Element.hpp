@@ -133,6 +133,11 @@ private:
 
 class TextInputElement : public Element {
 public:
+  struct LineSpan {
+    size_t start = 0;
+    size_t end = 0;
+  };
+
   TextInputElement();
   std::string_view tag() const override { return "textinput"; }
   void measure(const MeasureContext &context, const TextStyle &text) override;
@@ -146,13 +151,32 @@ public:
   std::string text() const;
   bool multiline() const;
   const std::string &on_submit() const { return attribute("onsubmit"); }
+  void move_cursor_left(bool select = false);
+  void move_cursor_right(bool select = false);
+  void move_cursor_up(bool select = false);
+  void move_cursor_down(bool select = false);
+  void move_cursor_home(bool select = false);
+  void move_cursor_end(bool select = false);
+  void select_all();
+  bool has_selection() const;
+  std::string selected_text() const;
+  std::string cut_selection();
+  void paste(std::string_view text);
 
 private:
+  void clamp_cursor();
+  void erase_selection();
+  size_t selection_start() const;
+  size_t selection_end() const;
   std::string buffer_;
   float label_height_ = 0.0F;
   float label_width_ = 0.0F;
   float box_height_ = 40.0F;
   bool editing_ = false;
+  size_t cursor_ = 0;
+  size_t anchor_ = 0;
+  mutable std::vector<LineSpan> lines_;
+  mutable float line_height_ = 0.0F;
 };
 
 class SliderElement : public Element {

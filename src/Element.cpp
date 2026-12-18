@@ -999,8 +999,209 @@ private:
   uint64_t start_ticks_ = 0U;
 };
 } // namespace
+namespace {
+size_t utf8_prev(const std::string &s, size_t pos) {
+  if (pos == 0) {
+    return 0;
+  }
+  size_t i = pos - 1;
+  while (i > 0 && (static_cast<unsigned char>(s[i]) & 0xC0U) == 0x80U) {
+    --i;
+  }
+  return i;
+}
+
+size_t utf8_next(const std::string &s, size_t pos) {
+  if (pos >= s.size()) {
+    return s.size();
+  }
+  size_t i = pos + 1;
+  while (i < s.size() && (static_cast<unsigned char>(s[i]) & 0xC0U) == 0x80U) {
+    ++i;
+  }
+  return i;
+}
+
+size_t clamp_to_char_boundary(const std::string &s, size_t pos) {
+  if (pos > s.size()) {
+    pos = s.size();
+  }
+  while (pos > 0 && pos < s.size() &&
+         (static_cast<unsigned char>(s[pos]) & 0xC0U) == 0x80U) {
+    --pos;
+  }
+  return pos;
+}
+
+std::string sanitize_text(std::string_view text, bool multiline) {
+  std::string out;
+  out.reserve(text.size());
+  for (size_t i = 0; i < text.size(); ++i) {
+    const char c = text[i];
+    if (c == '\r') {
+      continue;
+    }
+    if (c == '\n') {
+      if (multiline) {
+        out.push_back(c);
+      }
+      continue;
+    }
+    if (static_cast<unsigned char>(c) < 0x20U) {
+      continue;
+    }
+    out.push_back(c);
+  }
+  return out;
+}
+
+template <typename Measure>
+std::vector<TextInputElement::LineSpan>
+build_lines(const std::string &text, const ComputedStyle &style, float max_width,
+            const Measure &measure) {
+  std::vector<TextInputElement::LineSpan> lines;
+  const size_t len = text.size();
+  size_t line_start = 0;
+  auto push_span = [&](size_t start, size_t end) {
+    lines.push_back({start, end});
+  };
+
+  size_t i = 0;
+  while (i <= len) {
+    if (i == len || text[i] == '\n') {
+      size_t seg_start = line_start;
+      size_t seg_end = i;
+      if (max_width <= 0.0F) {
+        push_span(seg_start, seg_end);
+      } else if (seg_start == seg_end) {
+        push_span(seg_start, seg_end);
+      } else {
+        size_t pos = seg_start;
+        while (pos < seg_end) {
+          size_t next = utf8_next(text, pos);
+          size_t fit = next;
+          size_t last_space = std::string::npos;
+          while (next <= seg_end) {
+            std::string chunk = text.substr(pos, next - pos);
+            Size sz = measure(chunk, style);
+            if (sz.width > max_width && fit > pos) {
+              break;
+            }
+            if (next < seg_end && text[next - 1] == ' ') {
+              last_space = next;
+            }
+            fit = next;
+            if (next == seg_end) {
+              break;
+            }
+            next = utf8_next(text, next);
+          }
+          size_t break_at = fit;
+          if (fit < seg_end && last_space != std::string::npos && last_space > pos) {
+            break_at = last_space;
+          }
+          if (break_at <= pos) {
+            break_at = std::min(seg_end, utf8_next(text, pos));
+          }
+          push_span(pos, break_at);
+          pos = break_at;
+        }
+      }
+      if (i == len) {
+        break;
+      }
+      line_start = i + 1;
+      i = line_start;
+      if (i == len) {
+        push_span(line_start, line_start);
+        break;
+      }
+      continue;
+    }
+    ++i;
+  }
+  if (lines.empty()) {
+    lines.push_back({0, 0});
+  }
+  return lines;
+}
+
+size_t line_index_for_cursor(const std::vector<TextInputElement::LineSpan> &lines, size_t cursor) {
+  if (lines.empty()) {
+    return 0;
+  }
+  for (size_t i = 0; i < lines.size(); ++i) {
+    const auto &l = lines[i];
+    if (cursor < l.start) {
+      return i == 0 ? 0 : i - 1;
+    }
+    if (cursor <= l.end) {
+      if (cursor == l.end && i + 1 < lines.size() && lines[i + 1].start == l.end) {
+        continue;
+      }
+      return i;
+    }
+  }
+  return lines.size() - 1;
+}
+
+size_t column_for_cursor(const std::string &text, const TextInputElement::LineSpan &line, size_t cursor) {
+  size_t col = 0;
+  size_t pos = line.start;
+  while (pos < cursor && pos < line.end) {
+    pos = utf8_next(text, pos);
+    ++col;
+  }
+  return col;
+}
+
+size_t cursor_for_column(const std::string &text, const TextInputElement::LineSpan &line, size_t col) {
+  size_t pos = line.start;
+  size_t c = 0;
+  while (pos < line.end && c < col) {
+    pos = utf8_next(text, pos);
+    ++c;
+  }
+  return pos;
+}
+} // namespace
+
 TextInputElement::TextInputElement() { set_interactive(true); }
 SliderElement::SliderElement() { set_interactive(true); }
+void TextInputElement::clamp_cursor() {
+  cursor_ = clamp_to_char_boundary(buffer_, cursor_);
+  anchor_ = clamp_to_char_boundary(buffer_, anchor_);
+  if (cursor_ > buffer_.size()) {
+    cursor_ = buffer_.size();
+  }
+  if (anchor_ > buffer_.size()) {
+    anchor_ = buffer_.size();
+  }
+}
+
+size_t TextInputElement::selection_start() const {
+  return std::min(cursor_, anchor_);
+}
+
+size_t TextInputElement::selection_end() const {
+  return std::max(cursor_, anchor_);
+}
+
+bool TextInputElement::has_selection() const {
+  return cursor_ != anchor_;
+}
+
+void TextInputElement::erase_selection() {
+  if (!has_selection()) {
+    return;
+  }
+  const size_t start = selection_start();
+  const size_t end = selection_end();
+  buffer_.erase(start, end - start);
+  cursor_ = start;
+  anchor_ = start;
+}
+
 void TextInputElement::end_edit(bool commit) {
   if (!editing_) {
     return;
@@ -1012,30 +1213,166 @@ void TextInputElement::end_edit(bool commit) {
   }
   editing_ = false;
   buffer_.clear();
+  cursor_ = 0;
+  anchor_ = 0;
+  lines_.clear();
 }
+
 std::string TextInputElement::text() const {
   return editing_ ? buffer_ : attribute("value");
 }
+
 bool TextInputElement::multiline() const {
   return attribute("multiline") == "true";
 }
+
 void TextInputElement::insert(std::string_view inserted) {
   if (!editing_) {
     return;
   }
-  buffer_.append(inserted);
-}
-void TextInputElement::backspace() {
-  if (!editing_ || buffer_.empty()) {
+  const std::string cleaned = sanitize_text(inserted, multiline());
+  if (cleaned.empty()) {
     return;
   }
-  buffer_.pop_back();
+  erase_selection();
+  buffer_.insert(cursor_, cleaned);
+  cursor_ += cleaned.size();
+  anchor_ = cursor_;
 }
+
+void TextInputElement::backspace() {
+  if (!editing_) {
+    return;
+  }
+  if (has_selection()) {
+    erase_selection();
+    return;
+  }
+  if (cursor_ == 0 || buffer_.empty()) {
+    return;
+  }
+  const size_t prev = utf8_prev(buffer_, cursor_);
+  buffer_.erase(prev, cursor_ - prev);
+  cursor_ = prev;
+  anchor_ = cursor_;
+}
+
+void TextInputElement::paste(std::string_view text_value) {
+  insert(text_value);
+}
+
+std::string TextInputElement::selected_text() const {
+  if (!has_selection()) {
+    return "";
+  }
+  return buffer_.substr(selection_start(), selection_end() - selection_start());
+}
+
+std::string TextInputElement::cut_selection() {
+  std::string out = selected_text();
+  if (!out.empty()) {
+    erase_selection();
+  }
+  return out;
+}
+
+void TextInputElement::select_all() {
+  anchor_ = 0;
+  cursor_ = buffer_.size();
+}
+
+void TextInputElement::move_cursor_left(bool select) {
+  if (!select && has_selection()) {
+    cursor_ = selection_start();
+    anchor_ = cursor_;
+    return;
+  }
+  if (cursor_ > 0) {
+    cursor_ = utf8_prev(buffer_, cursor_);
+  }
+  if (!select) {
+    anchor_ = cursor_;
+  }
+}
+
+void TextInputElement::move_cursor_right(bool select) {
+  if (!select && has_selection()) {
+    cursor_ = selection_end();
+    anchor_ = cursor_;
+    return;
+  }
+  if (cursor_ < buffer_.size()) {
+    cursor_ = utf8_next(buffer_, cursor_);
+  }
+  if (!select) {
+    anchor_ = cursor_;
+  }
+}
+
+void TextInputElement::move_cursor_home(bool select) {
+  if (lines_.empty()) {
+    cursor_ = 0;
+  } else {
+    const size_t idx = line_index_for_cursor(lines_, cursor_);
+    cursor_ = lines_[idx].start;
+  }
+  if (!select) {
+    anchor_ = cursor_;
+  }
+}
+
+void TextInputElement::move_cursor_end(bool select) {
+  if (lines_.empty()) {
+    cursor_ = buffer_.size();
+  } else {
+    const size_t idx = line_index_for_cursor(lines_, cursor_);
+    cursor_ = lines_[idx].end;
+  }
+  if (!select) {
+    anchor_ = cursor_;
+  }
+}
+
+void TextInputElement::move_cursor_up(bool select) {
+  if (lines_.empty()) {
+    return;
+  }
+  const size_t idx = line_index_for_cursor(lines_, cursor_);
+  if (idx == 0) {
+    cursor_ = 0;
+  } else {
+    const size_t col = column_for_cursor(buffer_, lines_[idx], cursor_);
+    cursor_ = cursor_for_column(buffer_, lines_[idx - 1], col);
+  }
+  if (!select) {
+    anchor_ = cursor_;
+  }
+}
+
+void TextInputElement::move_cursor_down(bool select) {
+  if (lines_.empty()) {
+    return;
+  }
+  const size_t idx = line_index_for_cursor(lines_, cursor_);
+  if (idx + 1 >= lines_.size()) {
+    cursor_ = buffer_.size();
+  } else {
+    const size_t col = column_for_cursor(buffer_, lines_[idx], cursor_);
+    cursor_ = cursor_for_column(buffer_, lines_[idx + 1], col);
+  }
+  if (!select) {
+    anchor_ = cursor_;
+  }
+}
+
 bool TextInputElement::begin_edit() {
   buffer_ = attribute("value");
+  cursor_ = buffer_.size();
+  anchor_ = cursor_;
   editing_ = true;
   return true;
 }
+
 void TextInputElement::measure(const MeasureContext &context,
                                const TextStyle &inherited) {
   const TextStyle resolved = resolve_text_style(style_, inherited);
@@ -1059,6 +1396,7 @@ void TextInputElement::measure(const MeasureContext &context,
   measured_.width = clamped_width(content_width);
   measured_.height = clamped_height(content_height);
 }
+
 void TextInputElement::arrange(const Rect &rect) { bounds_ = rect; }
 void TextInputElement::render(RenderContext &context,
                               const TextStyle &inherited) const {
@@ -1086,39 +1424,59 @@ void TextInputElement::render(RenderContext &context,
                       label_style);
   }
 
-  std::string display = editing_ ? buffer_ : attribute("value");
-  if (editing_ && !display.empty()) {
-    display += "_";
-  }
-  if (editing_ && display.empty()) {
-    display = "_";
-  }
-  if (display.empty()) {
+  const std::string &display = editing_ ? buffer_ : attribute("value");
+  if (display.empty() && !editing_) {
     return;
   }
-  const float line_height = static_cast<float>(resolved.fontSize) + 4.0F;
-  std::string_view remaining = display;
-  float line_y =
-      box.y + (box.height - std::min(line_height, box.height)) * 0.5F;
+
+  const float padding_x = 8.0F;
+  const float max_text_width = std::max(0.0F, box.width - padding_x * 2.0F);
+  line_height_ = static_cast<float>(resolved.fontSize) + 4.0F;
+  const float wrap_width = multiline() ? max_text_width : 0.0F;
+  lines_ = build_lines(display, text_style, wrap_width,
+                       [&](const std::string &t, const ComputedStyle &s) {
+                         return context.text_size(t, s);
+                       });
+
+  float line_y = box.y + (box.height - std::min(line_height_, box.height)) * 0.5F;
   if (multiline()) {
-    line_y = box.y + box.height - line_height;
+    line_y = box.y + 4.0F;
   }
-  while (!remaining.empty()) {
-    const std::size_t nl = remaining.find('\n');
-    const std::string_view line =
-        nl == std::string_view::npos ? remaining : remaining.substr(0, nl);
-    Rect line_rect{box.x + 8.0F, line_y, box.width - 16.0F, line_height};
+
+  context.push_clip(box);
+  for (size_t i = 0; i < lines_.size(); ++i) {
+    const auto &span = lines_[i];
+    const std::string line =
+        display.substr(span.start, span.end > span.start ? span.end - span.start : 0);
+    Rect line_rect{box.x + padding_x, line_y, max_text_width, line_height_};
     if (attribute("center") == "true" && !line.empty()) {
-      const Size line_size = context.text_size(std::string(line), text_style);
+      const Size line_size = context.text_size(line, text_style);
       line_rect.x += std::max(0.0F, (line_rect.width - line_size.width) * 0.5F);
     }
-    context.draw_text(std::string(line), line_rect, text_style);
-    if (nl == std::string_view::npos) {
+    context.draw_text(line, line_rect, text_style);
+    if (editing_) {
+      const size_t cursor = std::min(cursor_, display.size());
+      const bool cursor_on_line =
+          (cursor >= span.start && cursor < span.end) ||
+          (cursor == span.end &&
+           (i + 1 == lines_.size() || lines_[i + 1].start != span.end));
+      if (cursor_on_line) {
+        const std::string before = display.substr(span.start, cursor - span.start);
+        const float caret_x = line_rect.x + (before.empty() ? 0.0F : context.text_size(before, text_style).width);
+        const float caret_w = std::max(6.0F, static_cast<float>(resolved.fontSize) * 0.55F);
+        const float caret_h = std::max(2.0F, static_cast<float>(resolved.fontSize) * 0.12F);
+        const float caret_y = line_y + (line_height_ + static_cast<float>(resolved.fontSize)) * 0.5F - caret_h;
+        context.fill_rect(Rect{caret_x, caret_y, caret_w, caret_h}, Color{255, 255, 255, 230});
+      }
+    }
+
+    line_y += line_height_;
+    if (line_y > box.y + box.height) {
       break;
     }
-    remaining.remove_prefix(nl + 1);
-    line_y -= line_height;
   }
+
+  context.pop_clip();
 }
 void SliderElement::measure(const MeasureContext &context,
                             const TextStyle &inherited) {

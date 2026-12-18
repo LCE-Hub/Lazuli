@@ -1414,7 +1414,45 @@ void UiSystem::handle_event(const SDL_Event &event) {
           focus_ < static_cast<int>(focus_order_.size())) {
         focused = focus_order_[static_cast<std::size_t>(focus_)];
       }
+      const bool ctrl = (event.key.mod & SDL_KMOD_CTRL) != 0;
+      const bool shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
       switch (event.key.key) {
+      case SDLK_A:
+        if (editing && ctrl) {
+          typing->select_all();
+          text_edited_ = true;
+          break;
+        }
+        break;
+      case SDLK_C:
+        if (editing && ctrl) {
+          const std::string selected = typing->selected_text();
+          if (!selected.empty()) {
+            SDL_SetClipboardText(selected.c_str());
+          }
+          break;
+        }
+        break;
+      case SDLK_X:
+        if (editing && ctrl) {
+          const std::string selected = typing->cut_selection();
+          if (!selected.empty()) {
+            SDL_SetClipboardText(selected.c_str());
+            text_edited_ = true;
+          }
+          break;
+        }
+        break;
+      case SDLK_V:
+        if (editing && ctrl) {
+          if (char *clip = SDL_GetClipboardText()) {
+            typing->paste(clip);
+            SDL_free(clip);
+            text_edited_ = true;
+          }
+          break;
+        }
+        break;
       case SDLK_BACKSPACE:
         if (typing != nullptr) {
           typing->backspace();
@@ -1449,8 +1487,21 @@ void UiSystem::handle_event(const SDL_Event &event) {
         }
         handle_back();
         break;
+      case SDLK_HOME:
+        if (editing) {
+          typing->move_cursor_home(shift);
+          break;
+        }
+        break;
+      case SDLK_END:
+        if (editing) {
+          typing->move_cursor_end(shift);
+          break;
+        }
+        break;
       case SDLK_LEFT:
         if (editing) {
+          typing->move_cursor_left(shift);
           break;
         }
         if (auto *slider = dynamic_cast<SliderElement *>(focused)) {
@@ -1461,6 +1512,7 @@ void UiSystem::handle_event(const SDL_Event &event) {
         break;
       case SDLK_RIGHT:
         if (editing) {
+          typing->move_cursor_right(shift);
           break;
         }
         if (auto *slider = dynamic_cast<SliderElement *>(focused)) {
@@ -1471,12 +1523,14 @@ void UiSystem::handle_event(const SDL_Event &event) {
         break;
       case SDLK_UP:
         if (editing) {
+          typing->move_cursor_up(shift);
           break;
         }
         move_focus(-1);
         break;
       case SDLK_DOWN:
         if (editing) {
+          typing->move_cursor_down(shift);
           break;
         }
         move_focus(1);
