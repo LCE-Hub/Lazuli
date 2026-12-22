@@ -212,7 +212,11 @@ float parse_length(std::string_view text) {
   if (cleaned.ends_with("px")) {
     cleaned.resize(cleaned.size() - 2);
   }
-  return parse_float(cleaned) * g_style_scale;
+  return parse_float(cleaned);
+}
+
+float parse_scaled_length(std::string_view text) {
+  return parse_length(text) * g_style_scale;
 }
 
 static void expand_sides(const std::vector<float> &sides, float &uniform,
@@ -249,7 +253,7 @@ std::vector<float> parse_sides(const std::string &value) {
     }
     const std::size_t end = value.find_first_of(" \t", start);
     const std::size_t stop = end == std::string::npos ? value.size() : end;
-    sides.push_back(parse_length(std::string_view(value).substr(start, stop - start)));
+    sides.push_back(parse_scaled_length(std::string_view(value).substr(start, stop - start)));
     start = stop;
   }
   return sides;
@@ -341,7 +345,7 @@ bool apply_border_image(ComputedStyle &style, std::string_view value) {
     if (word == "auto")
       continue;
     if (afterSlash) {
-      widths.push_back(parse_length(word));
+      widths.push_back(parse_scaled_length(word));
     } else {
       std::string cleaned(word);
       if (cleaned.ends_with("px")) cleaned.resize(cleaned.size() - 2);
@@ -399,8 +403,8 @@ bool apply_text_shadow(ComputedStyle &style, std::string_view value) {
 
   style.textShadow.enabled = true;
   style.textShadow.color = color;
-  style.textShadow.offsetX = parse_length(lengths[0]);
-  style.textShadow.offsetY = parse_length(lengths[1]);
+  style.textShadow.offsetX = parse_scaled_length(lengths[0]);
+  style.textShadow.offsetY = parse_scaled_length(lengths[1]);
   return true;
 }
 
@@ -416,7 +420,7 @@ void apply_declaration(ComputedStyle &style, std::string_view name,
       style.widthPercent = pct;
       style.width.reset();
     } else {
-      style.width = parse_length(value);
+      style.width = parse_scaled_length(value);
       style.widthPercent.reset();
     }
   } else if (name == "height") {
@@ -424,7 +428,7 @@ void apply_declaration(ComputedStyle &style, std::string_view name,
       style.heightPercent = pct;
       style.height.reset();
     } else {
-      style.height = parse_length(value);
+      style.height = parse_scaled_length(value);
       style.heightPercent.reset();
     }
   } else if (name == "max-height") {
@@ -432,7 +436,7 @@ void apply_declaration(ComputedStyle &style, std::string_view name,
       style.maxHeightPercent = *pct;
       style.maxHeight.reset();
     } else {
-      style.maxHeight = parse_length(value);
+      style.maxHeight = parse_scaled_length(value);
       style.maxHeightPercent.reset();
     }
   } else if (name == "padding") {
@@ -441,7 +445,7 @@ void apply_declaration(ComputedStyle &style, std::string_view name,
       const std::vector<std::string> parts = split_words(std::string(value));
       auto pct = [](std::string_view s) -> float {
         auto p = parse_percent(s);
-        return p.has_value() ? *p : parse_length(s);
+        return p.has_value() ? *p : parse_scaled_length(s);
       };
       if (parts.size() == 1) {
         style.paddingPercent = pct(parts[0]);
@@ -468,29 +472,29 @@ void apply_declaration(ComputedStyle &style, std::string_view name,
     }
   } else if (name == "padding-left") {
     if (const auto pct = parse_percent(value)) style.paddingLeftPercent = *pct;
-    else style.paddingLeft = parse_length(value);
+    else style.paddingLeft = parse_scaled_length(value);
   } else if (name == "padding-right") {
     if (const auto pct = parse_percent(value)) style.paddingRightPercent = *pct;
-    else style.paddingRight = parse_length(value);
+    else style.paddingRight = parse_scaled_length(value);
   } else if (name == "padding-top") {
     if (const auto pct = parse_percent(value)) style.paddingTopPercent = *pct;
-    else style.paddingTop = parse_length(value);
+    else style.paddingTop = parse_scaled_length(value);
   } else if (name == "padding-bottom") {
     if (const auto pct = parse_percent(value)) style.paddingBottomPercent = *pct;
-    else style.paddingBottom = parse_length(value);
+    else style.paddingBottom = parse_scaled_length(value);
   } else if (name == "border-width") {
     if (const auto pct = parse_percent(value)) style.borderWidthPercent = *pct;
-    else style.borderWidth = parse_length(value);
+    else style.borderWidth = parse_scaled_length(value);
   } else if (name == "gap") {
     if (const auto pct = parse_percent(value)) style.gapPercent = *pct;
-    else style.gap = parse_length(value);
+    else style.gap = parse_scaled_length(value);
   } else if (name == "margin") {
     const std::string t(trim(value));
     if (t.find('%') != std::string::npos) {
       const std::vector<std::string> parts = split_words(std::string(value));
       auto pct = [](std::string_view s) -> float {
         auto p = parse_percent(s);
-        return p.has_value() ? *p : parse_length(s);
+        return p.has_value() ? *p : parse_scaled_length(s);
       };
       if (parts.size() == 1) {
         style.marginPercent = pct(parts[0]);
@@ -521,16 +525,16 @@ void apply_declaration(ComputedStyle &style, std::string_view name,
     }
   } else if (name == "margin-left") {
     if (const auto pct = parse_percent(value)) style.marginLeftPercent = *pct;
-    else style.marginLeft = parse_length(value);
+    else style.marginLeft = parse_scaled_length(value);
   } else if (name == "margin-right") {
     if (const auto pct = parse_percent(value)) style.marginRightPercent = *pct;
-    else style.marginRight = parse_length(value);
+    else style.marginRight = parse_scaled_length(value);
   } else if (name == "margin-top") {
     if (const auto pct = parse_percent(value)) style.marginTopPercent = *pct;
-    else style.marginTop = parse_length(value);
+    else style.marginTop = parse_scaled_length(value);
   } else if (name == "margin-bottom") {
     if (const auto pct = parse_percent(value)) style.marginBottomPercent = *pct;
-    else style.marginBottom = parse_length(value);
+    else style.marginBottom = parse_scaled_length(value);
   } else if (name == "flex") {
     style.flex = parse_length(value);
   } else if (name == "background" || name == "background-color" ||
@@ -571,17 +575,17 @@ void apply_declaration(ComputedStyle &style, std::string_view name,
     if (const auto pct = parse_percent(value)) {
       style.fontSizePercent = *pct;
     } else {
-      style.fontSize = static_cast<int>(parse_length(value));
+      style.fontSize = static_cast<int>(parse_scaled_length(value));
     }
     style.hasFontSize = true;
   } else if (name == "letter-spacing") {
     style.letterSpacing =
-        value == "normal" ? 0.0F : parse_length(value);
+        value == "normal" ? 0.0F : parse_scaled_length(value);
   } else if (name == "line-height") {
     if (value == "normal") {
       style.lineHeight.reset();
     } else if (value.ends_with("px")) {
-      style.lineHeight = parse_length(value);
+      style.lineHeight = parse_scaled_length(value);
     } else {
       style.lineHeight =
           parse_length(value) * static_cast<float>(style.fontSize);
@@ -621,16 +625,16 @@ void apply_declaration(ComputedStyle &style, std::string_view name,
     style.absolute = value == "absolute";
   } else if (name == "left") {
     if (const auto pct = parse_percent(value)) style.leftPercent = *pct;
-    else style.left = parse_length(value);
+    else style.left = parse_scaled_length(value);
   } else if (name == "top") {
     if (const auto pct = parse_percent(value)) style.topPercent = *pct;
-    else style.top = parse_length(value);
+    else style.top = parse_scaled_length(value);
   } else if (name == "right") {
     if (const auto pct = parse_percent(value)) style.rightPercent = *pct;
-    else style.right = parse_length(value);
+    else style.right = parse_scaled_length(value);
   } else if (name == "bottom") { //neo: me
     if (const auto pct = parse_percent(value)) style.bottomPercent = *pct;
-    else style.bottom = parse_length(value);
+    else style.bottom = parse_scaled_length(value);
   }
 }
 
