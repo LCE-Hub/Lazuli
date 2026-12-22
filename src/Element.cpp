@@ -678,11 +678,12 @@ public:
                          std::chrono::steady_clock::now().time_since_epoch())
                          .count();
     const float t = static_cast<float>(now % 1000) / 1000.0F;
+    const float ss = style_scale();
     float sss = 1.8f - std::abs(std::sin(t * 3.14159265f * 2.0f) * 0.1f);
-    sss = sss * 100.0f / (text_width + 8 * 4);
+    sss = sss * (100.0f * ss) / (text_width + 32.0F * ss);
     Rect anchor = bounds_;
     anchor.x = bounds_.x + bounds_.width * 0.72F;
-    anchor.y = bounds_.y - (text_width > 980 ? 34.0F : 68.0F);
+    anchor.y = bounds_.y - (text_width > 980.0F * ss ? 34.0F * ss : 68.0F * ss);
     anchor.width = bounds_.width;
     anchor.height = bounds_.height * 2.0F;
     context.draw_text_rotated(text_, anchor, effective, -17.0F, sss);
@@ -1388,7 +1389,7 @@ void TextInputElement::measure(const MeasureContext &context,
     label_width_ = 0.0F;
     label_height_ = 0.0F;
   }
-  box_height_ = multiline() ? 110.0F : 40.0F;
+  box_height_ = multiline() ? 110.0F * style_scale() : 40.0F * style_scale();
   const float content_width =
       std::max(style_.width.value_or(label_width_), label_width_);
   const float content_height =
@@ -1412,7 +1413,7 @@ void TextInputElement::render(RenderContext &context,
   ComputedStyle text_style = label_style;
   text_style.color = Color{255, 255, 255, 255};
 
-  const float label_gap = label_height_ > 0.0F ? 4.0F : 0.0F;
+  const float label_gap = label_height_ > 0.0F ? 4.0F * style_scale() : 0.0F;
   const Rect box{bounds_.x, bounds_.y + label_height_ + label_gap,
                  bounds_.width, box_height_};
   context.draw_image("/images/Button_Background2.png", box, style_.opacity);
@@ -1429,9 +1430,9 @@ void TextInputElement::render(RenderContext &context,
     return;
   }
 
-  const float padding_x = 8.0F;
+  const float padding_x = 8.0F * style_scale();
   const float max_text_width = std::max(0.0F, box.width - padding_x * 2.0F);
-  line_height_ = static_cast<float>(resolved.fontSize) + 4.0F;
+  line_height_ = static_cast<float>(resolved.fontSize) + 4.0F * style_scale();
   const float wrap_width = multiline() ? max_text_width : 0.0F;
   lines_ = build_lines(display, text_style, wrap_width,
                        [&](const std::string &t, const ComputedStyle &s) {
@@ -1440,7 +1441,7 @@ void TextInputElement::render(RenderContext &context,
 
   float line_y = box.y + (box.height - std::min(line_height_, box.height)) * 0.5F;
   if (multiline()) {
-    line_y = box.y + 4.0F;
+    line_y = box.y + 4.0F * style_scale();
   }
 
   context.push_clip(box);
@@ -1525,7 +1526,7 @@ void SliderElement::render(RenderContext &context,
     return;
   }
   render_box(context, *this);
-  const float handle_width = 20.0F;
+  const float handle_width = 20.0F * style_scale();
   const int range = std::max(1, max_ - min_);
   const float fraction =
       static_cast<float>(value_ - min_) / static_cast<float>(range) *

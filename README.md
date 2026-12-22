@@ -2,7 +2,7 @@
 
 # Lazuli
 
-Lazuli is a dependency-free (in spirit, lol), XML-driven UI framework for SDL3. It powers the [LCE Emerald Launcher](https://github.com/LCE-Hub/LCE-Emerald-Launcher) interface and can be used standalone in any SDL3 application.
+Lazuli is a dependency-free (in spirit, lol), XML-driven UI framework for SDL3. It powers the [LCE Emerald Launcher](https://github.com/LCE-Hub/LCE-Emerald-Launcher) interface and can be used standalone in any SDL3 application (please note that it requires a lot of modification in order to be used outside of Emerald as it hardcodes a lot of stuff (e.g. overlays, BuiltinUi, etc)).
 
 ## Features (they're weird)
 

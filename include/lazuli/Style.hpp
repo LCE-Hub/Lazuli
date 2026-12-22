@@ -53,18 +53,31 @@ struct ComputedStyle {
   std::optional<float> maxHeight;
   std::optional<float> widthPercent;
   std::optional<float> heightPercent;
+  std::optional<float> maxHeightPercent;
   float padding = 0.0F;
+  std::optional<float> paddingPercent;
   std::optional<float> paddingLeft;
   std::optional<float> paddingRight;
   std::optional<float> paddingTop;
   std::optional<float> paddingBottom;
+  std::optional<float> paddingLeftPercent;
+  std::optional<float> paddingRightPercent;
+  std::optional<float> paddingTopPercent;
+  std::optional<float> paddingBottomPercent;
   float gap = 0.0F;
+  std::optional<float> gapPercent;
   float margin = 0.0F;
+  std::optional<float> marginPercent;
   std::optional<float> marginTop;
   std::optional<float> marginBottom;
   std::optional<float> marginLeft;
   std::optional<float> marginRight;
+  std::optional<float> marginTopPercent;
+  std::optional<float> marginBottomPercent;
+  std::optional<float> marginLeftPercent;
+  std::optional<float> marginRightPercent;
   float borderWidth = 0.0F;
+  std::optional<float> borderWidthPercent;
   float flex = 0.0F;
   std::optional<Color> background;
   std::optional<std::string> backgroundImage;
@@ -77,6 +90,7 @@ struct ComputedStyle {
   bool uppercase = false;
   std::string fontFamily;
   int fontSize = 16;
+  std::optional<float> fontSizePercent;
   Color color = kWhite;
   bool hasColor = false;
   bool hasFontSize = false;
@@ -95,6 +109,10 @@ struct ComputedStyle {
   float top = 0.0F;
   std::optional<float> right;
   std::optional<float> bottom; //neo: im an optional float :3
+  std::optional<float> leftPercent;
+  std::optional<float> topPercent;
+  std::optional<float> rightPercent;
+  std::optional<float> bottomPercent;
   static ComputedStyle merge(const ComputedStyle &base,
                              const ComputedStyle &overlay);
 };
@@ -132,6 +150,11 @@ struct StyleSheet {
   const std::vector<DescendantHover> &
   matching_descendants_cached(const std::string &tag, const std::string &id,
                               const std::vector<std::string> &classes) const;
+  void clear_cache() const {
+    computed_cache_.clear();
+    descendant_cache_.clear();
+    cached_rule_count_ = 0;
+  }
 
 private:
   mutable std::map<std::string, ComputedStyle> computed_cache_;
@@ -145,4 +168,6 @@ void apply_style_property(ComputedStyle &style, std::string_view name,
                           std::string_view value);
 ComputedStyle parse_inline_style(std::string_view css);
 std::vector<StyleRule> parse_style_block(std::string_view css);
+void set_style_scale(float scale);
+float style_scale();
 } // namespace lazuli

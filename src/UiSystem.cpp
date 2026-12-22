@@ -1031,6 +1031,21 @@ bool UiSystem::emulate_input(const std::vector<std::string> &args, std::string &
   return false;
 }
 
+void UiSystem::set_logical_size(int width, int height) {
+  if (width <= 0 || height <= 0) {
+    return;
+  }
+  if (width == logical_width_ && height == logical_height_) {
+    return;
+  }
+  logical_width_ = width;
+  logical_height_ = height;
+  set_style_scale(static_cast<float>(height) / 720.0F);
+  document_.styles().clear_cache();
+  renderer_.fonts().clear();
+  dirty_ = true;
+}
+
 void UiSystem::render() {
   update_notifications();
   TextInputElement *typing = active_text_input();

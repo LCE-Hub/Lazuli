@@ -97,6 +97,9 @@ public:
   void set_controller_type(ControllerType type);
   void focus_element(const std::string &id);
   void set_focus_scope(const std::string &id);
+  void set_logical_size(int width, int height);
+  int logical_width() const { return logical_width_; }
+  int logical_height() const { return logical_height_; }
   std::vector<Element *> hover_chain_;
   void handle_event(const SDL_Event &event);
   void render();

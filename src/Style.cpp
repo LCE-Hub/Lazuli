@@ -5,6 +5,7 @@
 #include <cstring>
 #include <sstream>
 namespace lazuli {
+static float g_style_scale = 1.0F;
 namespace {
 float parse_length(std::string_view text);
 std::string_view trim(std::string_view text) {
@@ -211,7 +212,7 @@ float parse_length(std::string_view text) {
   if (cleaned.ends_with("px")) {
     cleaned.resize(cleaned.size() - 2);
   }
-  return parse_float(cleaned);
+  return parse_float(cleaned) * g_style_scale;
 }
 
 static void expand_sides(const std::vector<float> &sides, float &uniform,
@@ -342,7 +343,9 @@ bool apply_border_image(ComputedStyle &style, std::string_view value) {
     if (afterSlash) {
       widths.push_back(parse_length(word));
     } else {
-      slices.push_back(parse_length(word));
+      std::string cleaned(word);
+      if (cleaned.ends_with("px")) cleaned.resize(cleaned.size() - 2);
+      slices.push_back(parse_float(cleaned));
       haveSlices = true;
     }
   }
@@ -425,39 +428,109 @@ void apply_declaration(ComputedStyle &style, std::string_view name,
       style.heightPercent.reset();
     }
   } else if (name == "max-height") {
-    style.maxHeight = parse_length(value);
+    if (const auto pct = parse_percent(value)) {
+      style.maxHeightPercent = *pct;
+      style.maxHeight.reset();
+    } else {
+      style.maxHeight = parse_length(value);
+      style.maxHeightPercent.reset();
+    }
   } else if (name == "padding") {
-    expand_sides(parse_sides(std::string(value)), style.padding,
-                 style.paddingTop, style.paddingRight, style.paddingBottom,
-                 style.paddingLeft);
+    const std::string t(trim(value));
+    if (t.find('%') != std::string::npos) {
+      const std::vector<std::string> parts = split_words(std::string(value));
+      auto pct = [](std::string_view s) -> float {
+        auto p = parse_percent(s);
+        return p.has_value() ? *p : parse_length(s);
+      };
+      if (parts.size() == 1) {
+        style.paddingPercent = pct(parts[0]);
+        style.padding = 0.0F;
+      } else if (parts.size() == 2) {
+        style.paddingTopPercent = pct(parts[0]);
+        style.paddingBottomPercent = pct(parts[0]);
+        style.paddingLeftPercent = pct(parts[1]);
+        style.paddingRightPercent = pct(parts[1]);
+      } else if (parts.size() == 4) {
+        style.paddingTopPercent = pct(parts[0]);
+        style.paddingRightPercent = pct(parts[1]);
+        style.paddingBottomPercent = pct(parts[2]);
+        style.paddingLeftPercent = pct(parts[3]);
+      } else {
+        expand_sides(parse_sides(std::string(value)), style.padding,
+                     style.paddingTop, style.paddingRight, style.paddingBottom,
+                     style.paddingLeft);
+      }
+    } else {
+      expand_sides(parse_sides(std::string(value)), style.padding,
+                   style.paddingTop, style.paddingRight, style.paddingBottom,
+                   style.paddingLeft);
+    }
   } else if (name == "padding-left") {
-    style.paddingLeft = parse_length(value);
+    if (const auto pct = parse_percent(value)) style.paddingLeftPercent = *pct;
+    else style.paddingLeft = parse_length(value);
   } else if (name == "padding-right") {
-    style.paddingRight = parse_length(value);
+    if (const auto pct = parse_percent(value)) style.paddingRightPercent = *pct;
+    else style.paddingRight = parse_length(value);
   } else if (name == "padding-top") {
-    style.paddingTop = parse_length(value);
+    if (const auto pct = parse_percent(value)) style.paddingTopPercent = *pct;
+    else style.paddingTop = parse_length(value);
   } else if (name == "padding-bottom") {
-    style.paddingBottom = parse_length(value);
+    if (const auto pct = parse_percent(value)) style.paddingBottomPercent = *pct;
+    else style.paddingBottom = parse_length(value);
   } else if (name == "border-width") {
-    style.borderWidth = parse_length(value);
+    if (const auto pct = parse_percent(value)) style.borderWidthPercent = *pct;
+    else style.borderWidth = parse_length(value);
   } else if (name == "gap") {
-    style.gap = parse_length(value);
+    if (const auto pct = parse_percent(value)) style.gapPercent = *pct;
+    else style.gap = parse_length(value);
   } else if (name == "margin") {
-    const std::vector<float> sides = parse_sides(std::string(value));
-    expand_sides(sides, style.margin, style.marginTop, style.marginRight,
-                 style.marginBottom, style.marginLeft);
-    if (!style.marginTop.has_value()) {
-      style.marginTop = style.margin;
-      style.marginBottom = style.margin;
+    const std::string t(trim(value));
+    if (t.find('%') != std::string::npos) {
+      const std::vector<std::string> parts = split_words(std::string(value));
+      auto pct = [](std::string_view s) -> float {
+        auto p = parse_percent(s);
+        return p.has_value() ? *p : parse_length(s);
+      };
+      if (parts.size() == 1) {
+        style.marginPercent = pct(parts[0]);
+        style.margin = 0.0F;
+      } else if (parts.size() == 2) {
+        style.marginTopPercent = pct(parts[0]);
+        style.marginBottomPercent = pct(parts[0]);
+        style.marginLeftPercent = pct(parts[1]);
+        style.marginRightPercent = pct(parts[1]);
+      } else if (parts.size() == 4) {
+        style.marginTopPercent = pct(parts[0]);
+        style.marginRightPercent = pct(parts[1]);
+        style.marginBottomPercent = pct(parts[2]);
+        style.marginLeftPercent = pct(parts[3]);
+      } else {
+        const std::vector<float> sides = parse_sides(std::string(value));
+        expand_sides(sides, style.margin, style.marginTop, style.marginRight,
+                     style.marginBottom, style.marginLeft);
+      }
+    } else {
+      const std::vector<float> sides = parse_sides(std::string(value));
+      expand_sides(sides, style.margin, style.marginTop, style.marginRight,
+                   style.marginBottom, style.marginLeft);
+      if (!style.marginTop.has_value()) {
+        style.marginTop = style.margin;
+        style.marginBottom = style.margin;
+      }
     }
   } else if (name == "margin-left") {
-    style.marginLeft = parse_length(value);
+    if (const auto pct = parse_percent(value)) style.marginLeftPercent = *pct;
+    else style.marginLeft = parse_length(value);
   } else if (name == "margin-right") {
-    style.marginRight = parse_length(value);
+    if (const auto pct = parse_percent(value)) style.marginRightPercent = *pct;
+    else style.marginRight = parse_length(value);
   } else if (name == "margin-top") {
-    style.marginTop = parse_length(value);
+    if (const auto pct = parse_percent(value)) style.marginTopPercent = *pct;
+    else style.marginTop = parse_length(value);
   } else if (name == "margin-bottom") {
-    style.marginBottom = parse_length(value);
+    if (const auto pct = parse_percent(value)) style.marginBottomPercent = *pct;
+    else style.marginBottom = parse_length(value);
   } else if (name == "flex") {
     style.flex = parse_length(value);
   } else if (name == "background" || name == "background-color" ||
@@ -495,7 +568,11 @@ void apply_declaration(ComputedStyle &style, std::string_view name,
   } else if (name == "font-family" || name == "font") {
     style.fontFamily = std::string(trim(value));
   } else if (name == "font-size") {
-    style.fontSize = static_cast<int>(parse_length(value));
+    if (const auto pct = parse_percent(value)) {
+      style.fontSizePercent = *pct;
+    } else {
+      style.fontSize = static_cast<int>(parse_length(value));
+    }
     style.hasFontSize = true;
   } else if (name == "letter-spacing") {
     style.letterSpacing =
@@ -543,13 +620,17 @@ void apply_declaration(ComputedStyle &style, std::string_view name,
   } else if (name == "position") {
     style.absolute = value == "absolute";
   } else if (name == "left") {
-    style.left = parse_length(value);
+    if (const auto pct = parse_percent(value)) style.leftPercent = *pct;
+    else style.left = parse_length(value);
   } else if (name == "top") {
-    style.top = parse_length(value);
+    if (const auto pct = parse_percent(value)) style.topPercent = *pct;
+    else style.top = parse_length(value);
   } else if (name == "right") {
-    style.right = parse_length(value);
+    if (const auto pct = parse_percent(value)) style.rightPercent = *pct;
+    else style.right = parse_length(value);
   } else if (name == "bottom") { //neo: me
-    style.bottom = parse_length(value);
+    if (const auto pct = parse_percent(value)) style.bottomPercent = *pct;
+    else style.bottom = parse_length(value);
   }
 }
 
@@ -695,14 +776,20 @@ ComputedStyle ComputedStyle::merge(const ComputedStyle &base,
   if (overlay.maxHeight.has_value()) {
     result.maxHeight = overlay.maxHeight;
   }
+  if (overlay.maxHeightPercent.has_value()) {
+    result.maxHeightPercent = overlay.maxHeightPercent;
+  }
   if (overlay.widthPercent.has_value()) {
     result.widthPercent = overlay.widthPercent;
   }
-  if (overlay.height.has_value()) {
+  if (overlay.heightPercent.has_value()) {
     result.heightPercent = overlay.heightPercent;
   }
   if (overlay.padding != 0.0F) {
     result.padding = overlay.padding;
+  }
+  if (overlay.paddingPercent.has_value()) {
+    result.paddingPercent = overlay.paddingPercent;
   }
   if (overlay.paddingLeft.has_value()) {
     result.paddingLeft = overlay.paddingLeft;
@@ -716,16 +803,37 @@ ComputedStyle ComputedStyle::merge(const ComputedStyle &base,
   if (overlay.paddingBottom.has_value()) {
     result.paddingBottom = overlay.paddingBottom;
   }
+  if (overlay.paddingLeftPercent.has_value()) {
+    result.paddingLeftPercent = overlay.paddingLeftPercent;
+  }
+  if (overlay.paddingRightPercent.has_value()) {
+    result.paddingRightPercent = overlay.paddingRightPercent;
+  }
+  if (overlay.paddingTopPercent.has_value()) {
+    result.paddingTopPercent = overlay.paddingTopPercent;
+  }
+  if (overlay.paddingBottomPercent.has_value()) {
+    result.paddingBottomPercent = overlay.paddingBottomPercent;
+  }
   if (overlay.borderWidth != 0.0F) {
     result.borderWidth = overlay.borderWidth;
   }
+  if (overlay.borderWidthPercent.has_value()) {
+    result.borderWidthPercent = overlay.borderWidthPercent;
+  }
   if (overlay.gap != 0.0F) {
     result.gap = overlay.gap;
+  }
+  if (overlay.gapPercent.has_value()) {
+    result.gapPercent = overlay.gapPercent;
   }
   if (overlay.margin != 0.0F) {
     result.margin = overlay.margin;
     result.marginTop = overlay.marginTop;
     result.marginBottom = overlay.marginBottom;
+  }
+  if (overlay.marginPercent.has_value()) {
+    result.marginPercent = overlay.marginPercent;
   }
   if (overlay.marginTop.has_value()) {
     result.marginTop = overlay.marginTop;
@@ -738,6 +846,18 @@ ComputedStyle ComputedStyle::merge(const ComputedStyle &base,
   }
   if (overlay.marginRight.has_value()) {
     result.marginRight = overlay.marginRight;
+  }
+  if (overlay.marginTopPercent.has_value()) {
+    result.marginTopPercent = overlay.marginTopPercent;
+  }
+  if (overlay.marginBottomPercent.has_value()) {
+    result.marginBottomPercent = overlay.marginBottomPercent;
+  }
+  if (overlay.marginLeftPercent.has_value()) {
+    result.marginLeftPercent = overlay.marginLeftPercent;
+  }
+  if (overlay.marginRightPercent.has_value()) {
+    result.marginRightPercent = overlay.marginRightPercent;
   }
   if (overlay.flex != 0.0F) {
     result.flex = overlay.flex;
@@ -782,6 +902,9 @@ ComputedStyle ComputedStyle::merge(const ComputedStyle &base,
     result.fontSize = overlay.fontSize;
     result.hasFontSize = true;
   }
+  if (overlay.fontSizePercent.has_value()) {
+    result.fontSizePercent = overlay.fontSizePercent;
+  }
   if (overlay.hasColor) {
     result.color = overlay.color;
     result.hasColor = true;
@@ -818,6 +941,18 @@ ComputedStyle ComputedStyle::merge(const ComputedStyle &base,
   }
   if (overlay.bottom.has_value()) {
     result.bottom = overlay.bottom;
+  }
+  if (overlay.leftPercent.has_value()) {
+    result.leftPercent = overlay.leftPercent;
+  }
+  if (overlay.topPercent.has_value()) {
+    result.topPercent = overlay.topPercent;
+  }
+  if (overlay.rightPercent.has_value()) {
+    result.rightPercent = overlay.rightPercent;
+  }
+  if (overlay.bottomPercent.has_value()) {
+    result.bottomPercent = overlay.bottomPercent;
   }
   if (overlay.visible) {
     result.visible = true;
@@ -1024,5 +1159,8 @@ std::vector<DescendantHover> StyleSheet::matching_descendants(
   }
   return result;
 }
+
+void set_style_scale(float scale) { g_style_scale = scale > 0.0F ? scale : 1.0F; }
+float style_scale() { return g_style_scale; }
 
 } // namespace lazuli

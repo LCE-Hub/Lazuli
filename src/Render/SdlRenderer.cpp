@@ -347,18 +347,28 @@ void SdlRenderer::begin_frame() {
 }
 
 void SdlRenderer::overlays() {
+  int lw = 1280;
+  int lh = 720;
+  SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
+  SDL_GetRenderLogicalPresentation(renderer_, &lw, &lh, &mode);
+  if (lw <= 0 || lh <= 0) {
+    lw = 1280;
+    lh = 720;
+  }
+  const float sx = static_cast<float>(lw) / 1280.0F;
+  const float sy = static_cast<float>(lh) / 720.0F;
   ComputedStyle textStyle;
-  textStyle.fontSize = 18;
+  textStyle.fontSize = static_cast<int>(18.0F * sy);
   if (!status_text_.empty()) {
-    draw_text(status_text_, Rect{1200, 680, 400, 300}, textStyle);
+    draw_text(status_text_, Rect{static_cast<float>(lw) - 80.0F * sx, static_cast<float>(lh) - 40.0F * sy, 400.0F * sx, 300.0F * sy}, textStyle);
   }
   const std::string set_root = "/images/tooltips/" + tooltip_set_;
-#define isNotXbox360 tooltip_set_ != "Xbox360"
-  float x = 50;
+  const bool isNotXbox360 = tooltip_set_ != "Xbox360";
+  float x = 50.0F * sx;
   for (const TooltipHint &hint : tooltips_) {
-    draw_image(set_root + "/" + hint.icon + ".png", Rect{x, 675, isNotXbox360 ? 30.0F : 34.0F, isNotXbox360 ? 30.0F : 32.0F});
-    draw_text(hint.label, Rect{x + 36, 680, 400, 300}, textStyle);
-    x += 35.0F + text_size(hint.label, textStyle).width + 24.0F;
+    draw_image(set_root + "/" + hint.icon + ".png", Rect{x, static_cast<float>(lh) - 45.0F * sy, isNotXbox360 ? 30.0F * sx : 34.0F * sx, isNotXbox360 ? 30.0F * sy : 32.0F * sy});
+    draw_text(hint.label, Rect{x + 36.0F * sx, static_cast<float>(lh) - 40.0F * sy, 400.0F * sx, 300.0F * sy}, textStyle);
+    x += 35.0F * sx + text_size(hint.label, textStyle).width + 24.0F * sx;
   }
   if (overlay_hook_) {
     overlay_hook_(*this, SDL_GetTicks() / 1000.0);
@@ -367,17 +377,26 @@ void SdlRenderer::overlays() {
 
 const std::string *SdlRenderer::tooltip_action_at(const Vec2 &point) const {
   static const std::string none;
+  int lw = 1280;
+  int lh = 720;
+  SDL_RendererLogicalPresentation mode = SDL_LOGICAL_PRESENTATION_DISABLED;
+  SDL_GetRenderLogicalPresentation(renderer_, &lw, &lh, &mode);
+  if (lw <= 0 || lh <= 0) {
+    lw = 1280;
+    lh = 720;
+  }
+  const float sx = static_cast<float>(lw) / 1280.0F;
+  const float sy = static_cast<float>(lh) / 720.0F;
   ComputedStyle textStyle;
-  textStyle.fontSize = 18;
-  const float glyph = tooltip_set_ == "Xbox360" ? 34.0F : 30.0F;
-  float x = 50;
+  textStyle.fontSize = static_cast<int>(18.0F * sy);
+  float x = 50.0F * sx;
   for (const TooltipHint &hint : tooltips_) {
-    const float width = 35.0F + text_size(hint.label, textStyle).width;
-    if (!hint.action.empty() && point.y >= 660.0F && point.y <= 715.0F &&
-        point.x >= x - 10.0F && point.x <= x + width + 10.0F) {
+    const float width = 35.0F * sx + text_size(hint.label, textStyle).width;
+    if (!hint.action.empty() && point.y >= static_cast<float>(lh) - 60.0F * sy && point.y <= static_cast<float>(lh) - 5.0F * sy &&
+        point.x >= x - 10.0F * sx && point.x <= x + width + 10.0F * sx) {
       return &hint.action;
     }
-    x += width + 24.0F;
+    x += width + 24.0F * sx;
   }
   return &none;
 }
