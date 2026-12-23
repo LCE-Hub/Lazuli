@@ -190,6 +190,7 @@ public:
   void adjust(int delta);
   void click_at(float x);
   const std::string &on_change() const { return attribute("onchange"); }
+  bool live() const { return attribute("live") != "false"; }
 
 private:
   int min_ = 0;

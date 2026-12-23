@@ -816,7 +816,7 @@ void UiSystem::commit_slider(SliderElement *slider) {
   dispatch(handler + ":" + std::to_string(slider->value()));
 }
 
-void UiSystem::set_slider_from_pointer(SliderElement *slider, float x) {
+void UiSystem::set_slider_from_pointer(SliderElement *slider, float x, bool commit) {
   if (active_slider_on_change_.empty()) {
     active_slider_on_change_ = slider->on_change();
     active_slider_start_value_ = slider->value();
@@ -825,7 +825,8 @@ void UiSystem::set_slider_from_pointer(SliderElement *slider, float x) {
   const int before = slider->value();
   slider->click_at(x);
   active_slider_last_value_ = slider->value();
-  if (slider->value() != before) {
+  const bool changed = slider->value() != before;
+  if (changed) {
     StringMap attrs = slider->attributes();
     const std::string old_value = std::to_string(before);
     const std::string new_value = std::to_string(slider->value());
@@ -858,8 +859,17 @@ void UiSystem::set_slider_from_pointer(SliderElement *slider, float x) {
     }
     attrs["value"] = new_value;
     slider->set_attributes(std::move(attrs));
-    if (!active_slider_on_change_.empty()) {
-      dispatch(active_slider_on_change_ + ":" + new_value);
+  }
+  if (active_slider_on_change_.empty()) {
+    return;
+  }
+  if (slider->live()) {
+    if (changed) {
+      dispatch(active_slider_on_change_ + ":" + std::to_string(slider->value()));
+    }
+  } else if (commit) {
+    if (slider->value() != active_slider_start_value_) {
+      dispatch(active_slider_on_change_ + ":" + std::to_string(slider->value()));
     }
   }
 }
@@ -1315,7 +1325,7 @@ void UiSystem::handle_event(const SDL_Event &event) {
       if (active_slider_ != nullptr) {
         SDL_Event converted = event;
         SDL_ConvertEventToRenderCoordinates(renderer_.handle(), &converted);
-        set_slider_from_pointer(active_slider_, converted.tfinger.x);
+        set_slider_from_pointer(active_slider_, converted.tfinger.x, true);
       }
       active_slider_ = nullptr;
       slider_finger_ = 0;
@@ -1350,7 +1360,7 @@ void UiSystem::handle_event(const SDL_Event &event) {
       SDL_ConvertEventToRenderCoordinates(renderer_.handle(), &converted);
       if (slider_mouse_drag_) {
         if (active_slider_ != nullptr) {
-          set_slider_from_pointer(active_slider_, converted.button.x);
+          set_slider_from_pointer(active_slider_, converted.button.x, true);
         }
         active_slider_ = nullptr;
         slider_mouse_drag_ = false;
@@ -1384,7 +1394,7 @@ void UiSystem::handle_event(const SDL_Event &event) {
       if (active_slider_ != nullptr) {
         SDL_Event converted = event;
         SDL_ConvertEventToRenderCoordinates(renderer_.handle(), &converted);
-        set_slider_from_pointer(active_slider_, converted.button.x);
+        set_slider_from_pointer(active_slider_, converted.button.x, true);
       }
       active_slider_ = nullptr;
       slider_mouse_drag_ = false;

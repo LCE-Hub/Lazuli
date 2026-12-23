@@ -131,7 +131,7 @@ private:
   void release_text_edit(bool commit);
   void adjust_slider(SliderElement *slider, int delta);
   void commit_slider(SliderElement *slider);
-  void set_slider_from_pointer(SliderElement *slider, float x);
+  void set_slider_from_pointer(SliderElement *slider, float x, bool commit = false);
   Element *find_clickable(Element *element, const Vec2 &point) const;
   Element *find_hoverable(Element *element, const Vec2 &point) const;
   bool hover_path(Element *e, const Vec2 &p,
