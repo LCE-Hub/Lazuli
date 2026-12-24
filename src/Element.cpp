@@ -556,11 +556,30 @@ public:
       measured_.width = *style_.width;
       measured_.height = line_height_ * static_cast<float>(lines_.size());
     } else {
-      lines_.emplace_back(text_, natural.width);
-      measured_ = natural;
-      if (line_height_ > 0.0F) {
-        measured_.height = line_height_;
+      std::size_t line_start = 0;
+      float max_width = 0.0F;
+      while (line_start <= text_.size()) {
+        const std::size_t line_end = text_.find('\n', line_start);
+        std::string line =
+            line_end == std::string::npos
+                ? text_.substr(line_start)
+                : text_.substr(line_start, line_end - line_start);
+        if (!line.empty() && line.back() == '\r') {
+          line.pop_back();
+        }
+        const float line_width = context.text_size(line, sizing).width;
+        max_width = std::max(max_width, line_width);
+        lines_.emplace_back(line, line_width);
+        if (line_end == std::string::npos) {
+          break;
+        }
+        line_start = line_end + 1;
       }
+      if (lines_.empty()) {
+        lines_.emplace_back(std::string{}, 0.0F);
+      }
+      measured_.width = max_width;
+      measured_.height = line_height_ * static_cast<float>(lines_.size());
     }
     if (style_.width.has_value()) {
       measured_.width = *style_.width;
@@ -600,34 +619,91 @@ public:
 private:
   void wrap_lines(const std::string &text, float max_width,
                   const MeasureContext &context, const ComputedStyle &sizing) {
-    std::vector<std::string> words;
-    std::size_t start = 0;
-    while (start < text.size()) {
-      std::size_t end = text.find(' ', start);
-      if (end == std::string::npos) {
-        end = text.size();
+    const auto push_line = [&](const std::string &line) {
+      lines_.emplace_back(line, context.text_size(line, sizing).width);
+    };
+    const auto break_long_word = [&](const std::string &word) {
+      std::string chunk;
+      for (const char character : word) {
+        const std::string candidate = chunk + character;
+        if (!chunk.empty() &&
+            context.text_size(candidate, sizing).width > max_width) {
+          push_line(chunk);
+          chunk.clear();
+        }
+        chunk.push_back(character);
       }
-      if (end > start) {
-        words.emplace_back(text.substr(start, end - start));
+      return chunk;
+    };
+
+    std::size_t line_start = 0;
+    while (line_start <= text.size()) {
+      const std::size_t line_end = text.find('\n', line_start);
+      const std::string raw_line =
+          line_end == std::string::npos
+              ? text.substr(line_start)
+              : text.substr(line_start, line_end - line_start);
+      std::string paragraph = raw_line;
+      if (!paragraph.empty() && paragraph.back() == '\r') {
+        paragraph.pop_back();
       }
-      start = end + 1;
-    }
-    std::string current;
-    for (const std::string &word : words) {
-      if (current.empty()) {
-        current = word;
-        continue;
+
+      std::vector<std::string> words;
+      std::size_t start = 0;
+      while (start < paragraph.size()) {
+        while (start < paragraph.size() &&
+               std::isspace(static_cast<unsigned char>(paragraph[start])) &&
+               paragraph[start] != '\n') {
+          ++start;
+        }
+        if (start >= paragraph.size()) {
+          break;
+        }
+        std::size_t end = start;
+        while (end < paragraph.size() &&
+               !std::isspace(static_cast<unsigned char>(paragraph[end]))) {
+          ++end;
+        }
+        if (end > start) {
+          words.emplace_back(paragraph.substr(start, end - start));
+        }
+        start = end;
       }
-      const std::string candidate = current + ' ' + word;
-      if (context.text_size(candidate, sizing).width <= max_width) {
-        current = candidate;
+
+      if (words.empty()) {
+        push_line(std::string{});
       } else {
-        lines_.emplace_back(current, context.text_size(current, sizing).width);
-        current = word;
+        std::string current;
+        for (const std::string &word : words) {
+          if (context.text_size(word, sizing).width > max_width) {
+            if (!current.empty()) {
+              push_line(current);
+              current.clear();
+            }
+            current = break_long_word(word);
+            continue;
+          }
+          if (current.empty()) {
+            current = word;
+            continue;
+          }
+          const std::string candidate = current + ' ' + word;
+          if (context.text_size(candidate, sizing).width <= max_width) {
+            current = candidate;
+          } else {
+            push_line(current);
+            current = word;
+          }
+        }
+        if (!current.empty()) {
+          push_line(current);
+        }
       }
-    }
-    if (!current.empty()) {
-      lines_.emplace_back(current, context.text_size(current, sizing).width);
+
+      if (line_end == std::string::npos) {
+        break;
+      }
+      line_start = line_end + 1;
     }
   }
 
